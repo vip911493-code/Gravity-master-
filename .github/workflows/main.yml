@@ -38,13 +38,13 @@ jobs:
         run: |
           echo -n "$KEY_BASE64" | wc -c
           echo "$KEY_BASE64" | base64 -di > android/app/release-key.jks
-          test -s android/app/release-key.jks 
-                    ls -l android/app/release-key.jks
-          sha256sum android/app/release-key.jks
+          test -s android/app/release-key.jks
+          ls -l android/app/release-key.jks
+
       - name: Configure release signing
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: mykey
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           python3 - <<'PY'
@@ -82,7 +82,7 @@ jobs:
       - name: Build Signed Release APK
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: mykey
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
