@@ -38,8 +38,8 @@ jobs:
         run: |
           echo -n "$KEY_BASE64" | wc -c
           echo "$KEY_BASE64" | base64 -di > android/app/release-key.jks
-          test -s android/app/release-key.jks
-
+          test -s android/app/release-key.jks 
+          ls -l android/app/release-key.jks
       - name: Configure release signing
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
