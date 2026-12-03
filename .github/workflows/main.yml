@@ -86,7 +86,12 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          for i in 1 2 3; do
+            ./gradlew assembleRelease --no-daemon && break
+            echo "Retry $i after wait"
+            sleep 60
+          done
+          test -f app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
