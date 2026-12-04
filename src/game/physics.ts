@@ -169,7 +169,6 @@ export interface StepInput {
   cameraMode: CameraMode;
   collectedCrystalsCount?: number;
   hazardTime?: number;
-  authoritativeCoopSync?: boolean;
 }
 
 export interface StepEvents {
@@ -853,48 +852,44 @@ export function stepPhysics(
 
     if (condMet) {
       events.touchingSwitchIds.push(sw.id);
-      if (!sw.coopSimultaneousGroup && sw.latch !== false) {
+      if (sw.latch !== false) {
         events.newlyLatchedSwitchIds.push(sw.id);
       }
     }
 
-    if (!input.authoritativeCoopSync) {
-      const alreadyActive = state.activeSwitches.has(sw.id);
-      if (condMet) {
-        if (!alreadyActive) {
-          state.activeSwitches.add(sw.id);
-          events.activatedSwitchIds.push(sw.id);
-        }
-      } else if ((sw.latch === false || sw.coopSimultaneousGroup) && alreadyActive) {
-        state.activeSwitches.delete(sw.id);
+    const alreadyActive = state.activeSwitches.has(sw.id);
+    if (condMet) {
+      if (!alreadyActive) {
+        state.activeSwitches.add(sw.id);
+        events.activatedSwitchIds.push(sw.id);
       }
+    } else if (sw.latch === false && alreadyActive) {
+      state.activeSwitches.delete(sw.id);
     }
   }
 
   // Evaluate Locked Doors
-  if (!input.authoritativeCoopSync) {
-    const crystalsCount = input.collectedCrystalsCount ?? 0;
-    for (const door of level.doors ?? []) {
-      const altMet = Boolean(
-        door.alternateUnlockSwitchIds?.some((id) => state.activeSwitches.has(id)),
-      );
-      const switchesMet =
-        altMet || door.requiredSwitchIds.every((id) => state.activeSwitches.has(id));
-      const crystalsMet = !door.requiredCrystals || crystalsCount >= door.requiredCrystals;
+  const crystalsCount = input.collectedCrystalsCount ?? 0;
+  for (const door of level.doors ?? []) {
+    const altMet = Boolean(
+      door.alternateUnlockSwitchIds?.some((id) => state.activeSwitches.has(id)),
+    );
+    const switchesMet =
+      altMet || door.requiredSwitchIds.every((id) => state.activeSwitches.has(id));
+    const crystalsMet = !door.requiredCrystals || crystalsCount >= door.requiredCrystals;
 
-      if (door.keepOpenWhileActive) {
-        if (switchesMet && crystalsMet) {
-          if (!state.openedDoors.has(door.id)) {
-            state.openedDoors.add(door.id);
-            events.openedDoorIds.push(door.id);
-          }
-        } else {
-          state.openedDoors.delete(door.id);
+    if (door.keepOpenWhileActive) {
+      if (switchesMet && crystalsMet) {
+        if (!state.openedDoors.has(door.id)) {
+          state.openedDoors.add(door.id);
+          events.openedDoorIds.push(door.id);
         }
-      } else if (!state.openedDoors.has(door.id) && switchesMet && crystalsMet) {
-        state.openedDoors.add(door.id);
-        events.openedDoorIds.push(door.id);
+      } else {
+        state.openedDoors.delete(door.id);
       }
+    } else if (!state.openedDoors.has(door.id) && switchesMet && crystalsMet) {
+      state.openedDoors.add(door.id);
+      events.openedDoorIds.push(door.id);
     }
   }
 

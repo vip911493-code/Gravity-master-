@@ -45,9 +45,9 @@ export const BossHudOverlay: React.FC<BossHudOverlayProps> = React.memo(({
           <div className="w-full bg-[#081122]/92 border border-rose-500/45 rounded-xl px-3 py-1.5 sm:py-2 shadow-[0_4px_24px_rgba(244,63,94,0.22)]">
             <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs mb-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Skull className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <Skull className={`w-3.5 h-3.5 shrink-0 ${boss.isMiniBoss ? 'text-amber-400' : 'text-rose-400'}`} />
                 <span className="font-mono-num text-[10px] font-bold text-cyan-300 shrink-0">
-                  W{String(boss.worldNumber).padStart(2, '0')}
+                  {boss.isMiniBoss ? `MINI · S${String(boss.number).padStart(2, '0')}` : `W${String(boss.worldNumber).padStart(2, '0')}`}
                 </span>
                 <span className="font-display font-bold text-slate-100 tracking-wider truncate">
                   {boss.name}
@@ -184,8 +184,10 @@ export const BossHudOverlay: React.FC<BossHudOverlayProps> = React.memo(({
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="pointer-events-auto max-w-md w-[90vw] bg-[#081022]/95 border border-rose-500/60 rounded-2xl p-5 text-center shadow-[0_0_55px_rgba(244,63,94,0.32)]"
           >
-            <div className="text-xs font-display font-bold text-rose-400 tracking-[0.18em] uppercase">
-              WORLD {String(boss.worldNumber).padStart(2, '0')} BOSS · {boss.title}
+            <div className={`text-xs font-display font-bold tracking-[0.18em] uppercase ${boss.isMiniBoss ? 'text-amber-300' : 'text-rose-400'}`}>
+              {boss.isMiniBoss
+                ? `SECTOR ${String(boss.number).padStart(2, '0')} MINI-BOSS · ${boss.title}`
+                : `WORLD ${String(boss.worldNumber).padStart(2, '0')} BOSS · ${boss.title}`}
             </div>
             <h2 className="font-display font-bold text-2xl sm:text-3xl text-slate-100 mt-1.5 tracking-wider">
               {boss.name}

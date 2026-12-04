@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Award,
+  BookOpen,
   CheckCircle2,
   Coins,
+  Compass,
   Gem,
   Gift,
   Globe2,
   Layers,
-  LogIn,
   Maximize2,
   Minimize2,
   Play,
@@ -17,17 +18,17 @@ import {
   Skull,
   Star,
   User,
-  UserPlus,
-  Users,
+  UserCircle2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { BOSS_DEFS } from '../game/bosses';
 import { isFullscreenSupported, ViewportState } from '../game/fullscreen';
 import { LEVELS } from '../game/levels';
-import { RoomMode } from '../game/multiplayerTypes';
-import { WORLDS } from '../game/worlds';
+import { OFFLINE_MISSIONS } from '../game/offlineMissions';
+import { STORY_CHAPTERS } from '../game/storyMode';
 import { AvatarPresetId, ProfileAvatarMode } from '../game/types';
+import { WORLDS } from '../game/worlds';
 import { PlayerAvatar } from './PlayerAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -36,16 +37,13 @@ interface MainMenuProps {
   crystals: number;
   totalStars: number;
   completedCount: number;
+  storyClearedCount: number;
+  missionsCompletedCount: number;
   continueLevelNumber: number;
   continueLevelName: string;
   equippedSkinName: string;
   equippedSkinId: string;
   playerDisplayName: string;
-  googleDisplayName?: string | null;
-  authEmail?: string | null;
-  isSignedIn?: boolean;
-  playerId?: string | null;
-  avatarUrl?: string | null;
   avatarMode?: ProfileAvatarMode;
   avatarPresetId?: AvatarPresetId;
   claimableRewardsCount: number;
@@ -55,22 +53,16 @@ interface MainMenuProps {
   viewport: ViewportState;
   onPlay: () => void;
   onOpenProfile: () => void;
-  onOpenLogin?: () => void;
   onOpenLevels: () => void;
   onOpenWorlds: () => void;
-  onOpenCoop: () => void;
+  onOpenProgressMap?: () => void;
+  onOpenStory: () => void;
+  onOpenMissions: () => void;
   onOpenCharacters: () => void;
   onOpenShop: () => void;
   onOpenAchievements: () => void;
   onOpenDailyRewards: () => void;
   onOpenBosses: () => void;
-  onOpenMultiplayer: () => void;
-  onOpenFriends: () => void;
-  friendsNotificationCount?: number;
-  onlineFriendsCount?: number;
-  multiplayerRoomCode?: string | null;
-  multiplayerRoomMode?: RoomMode | null;
-  multiplayerPlayerCount?: number;
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
@@ -84,17 +76,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   crystals,
   totalStars,
   completedCount,
+  storyClearedCount,
+  missionsCompletedCount,
   continueLevelNumber,
   continueLevelName,
   equippedSkinName,
   equippedSkinId,
   playerDisplayName,
-  googleDisplayName = null,
-  authEmail = null,
-  isSignedIn = false,
-  playerId = null,
-  avatarUrl = null,
-  avatarMode = 'google',
+  avatarMode = 'suit',
   avatarPresetId = 'vanguard-crest',
   claimableRewardsCount,
   dailyAvailable,
@@ -103,22 +92,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   viewport,
   onPlay,
   onOpenProfile,
-  onOpenLogin,
   onOpenLevels,
   onOpenWorlds,
-  onOpenCoop,
+  onOpenProgressMap,
+  onOpenStory,
+  onOpenMissions,
   onOpenCharacters,
   onOpenShop,
   onOpenAchievements,
   onOpenDailyRewards,
   onOpenBosses,
-  onOpenMultiplayer,
-  onOpenFriends,
-  friendsNotificationCount = 0,
-  onlineFriendsCount = 0,
-  multiplayerRoomCode,
-  multiplayerRoomMode = null,
-  multiplayerPlayerCount = 0,
   onOpenSettings,
   onToggleMute,
   onToggleFullscreen,
@@ -135,7 +118,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       ? 'min-h-[42px] px-2.5 py-1.5 text-xs gap-1.5 rounded-xl'
       : 'min-h-[50px] px-3 py-2 text-xs sm:text-[13px] gap-2 rounded-xl';
 
-  const utilBtnSize = isUltraCompact ? 'h-9 min-w-[36px]' : 'h-10 sm:h-11 min-w-[40px] sm:min-w-[44px]';
+  const utilBtnSize = isUltraCompact
+    ? 'h-9 min-w-[36px]'
+    : 'h-10 sm:h-11 min-w-[40px] sm:min-w-[44px]';
 
   return (
     <div className="fixed inset-0 w-full h-full z-20 safe-area-screen flex flex-col justify-between pointer-events-none select-none antialiased">
@@ -148,7 +133,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         }}
       />
 
-      {/* TOP COMMAND HEADER: GRAVYX Official Logo + Telemetry Strip (Left) & Utilities (Right) */}
+      {/* TOP COMMAND HEADER */}
       <motion.header
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -171,7 +156,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <img
                   src="/assets/aistudio/file_00000000fed8821193e7a868ed81ead1_bd244b88.png"
                   alt="GRAVYX — Beyond Gravity"
-                  referrerPolicy="no-referrer"
                   onError={(e) => {
                     const img = e.currentTarget;
                     if (!img.dataset.fallbackTried) {
@@ -223,8 +207,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </span>
             </div>
 
-            <div
-              className={`hidden sm:flex items-center gap-1.5 ${GLASS_PANEL_CLASS} border-violet-400/45 rounded-lg px-2.5 py-1.5`}
+            <button
+              type="button"
+              onClick={onOpenProgressMap ?? onOpenLevels}
+              title="Open 100-Level Progress Map"
+              className={`hidden sm:flex items-center gap-1.5 ${GLASS_PANEL_CLASS} border-violet-400/45 hover:border-cyan-300 rounded-lg px-2.5 py-1.5 transition-all hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer touch-manipulation`}
             >
               <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
               <span className="font-mono-num text-xs lg:text-sm font-semibold text-white whitespace-nowrap">
@@ -237,48 +224,31 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
                 {totalStars}/{LEVELS.length * 3}
               </span>
-            </div>
+            </button>
           </div>
         </div>
 
-        {/* Top-Right: Pilot Profile Pill, Login CTA, Daily Rewards, Bosses, PWA Install, Fullscreen, Sound, Settings */}
+        {/* Top-Right: Local Pilot Pill, Daily Rewards, Bosses, PWA Install, Fullscreen, Sound, Settings */}
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-          {!isSignedIn && onOpenLogin && (
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-lg bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-slate-950 font-display font-bold text-xs tracking-wider shadow-[0_4px_16px_rgba(34,211,238,0.28)] transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.95] cursor-pointer whitespace-nowrap shrink-0 touch-manipulation ${utilBtnSize}`}
-            >
-              <LogIn className="w-3.5 h-3.5 shrink-0" />
-              <span>SIGN IN</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onOpenProfile}
-            aria-label="Open player profile"
-            title={
-              isSignedIn && authEmail
-                ? `${googleDisplayName || playerDisplayName} (${authEmail})`
-                : playerDisplayName
-            }
+            aria-label="Open pilot dossier"
+            title={playerDisplayName}
             className={`group flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 rounded-lg ${GLASS_PANEL_CLASS} border-cyan-400/50 hover:border-cyan-300 text-slate-100 transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.95] cursor-pointer whitespace-nowrap shrink-0 touch-manipulation ${utilBtnSize}`}
           >
             <PlayerAvatar
-              avatarUrl={avatarUrl}
               avatarMode={avatarMode}
               avatarPresetId={avatarPresetId}
               skinId={equippedSkinId}
-              displayName={googleDisplayName || playerDisplayName}
               size="xs"
             />
-            <div className="hidden sm:flex flex-col items-start leading-none text-left min-w-0 max-w-[145px]">
+            <div className="hidden sm:flex flex-col items-start leading-none text-left min-w-0 max-w-[140px]">
               <span className="font-display font-bold text-[11px] text-white truncate max-w-full">
                 {playerDisplayName}
               </span>
               <span className="font-mono-num text-[9px] text-cyan-300 truncate max-w-full mt-0.5">
-                {isSignedIn ? authEmail || playerId || 'GOOGLE' : playerId ?? 'GUEST PILOT'}
+                LOCAL SAVE
               </span>
             </div>
           </button>
@@ -359,7 +329,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* BOTTOM DOCKED LOBBY: Left 2x4 Metallic Glass Navigation Grid + Bottom-Right PLAY Centerpiece */}
       <div className="relative z-10 flex items-end justify-between gap-3 pt-2">
-        {/* Left Navigation Matrix: LEVELS, WORLDS, CO-OP, MULTIPLAYER, CHARACTERS, SHOP, FRIENDS, ACHIEVEMENTS */}
+        {/* Left Navigation Matrix: LEVELS, WORLDS, STORY, MISSIONS, CHARACTERS, SHOP, PILOT, AWARDS */}
         <motion.div
           initial={{ opacity: 0, x: -16 }}
           animate={{ opacity: 1, x: 0 }}
@@ -408,10 +378,29 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </span>
             </button>
 
-            {/* 3. CO-OP */}
+            {/* 3. STORY MODE */}
             <button
               type="button"
-              onClick={onOpenCoop}
+              onClick={onOpenStory}
+              className={`group relative overflow-hidden flex items-center justify-between ${GLASS_PANEL_CLASS} border-fuchsia-400/55 hover:border-fuchsia-300 text-white font-display font-bold tracking-wider transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer whitespace-nowrap touch-manipulation ${cardSizeClass}`}
+            >
+              <span
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-fuchsia-400/0 via-fuchsia-300/14 to-fuchsia-400/0 -translate-x-full group-hover:translate-x-full transition-transform duration-500"
+                aria-hidden="true"
+              />
+              <span className="relative flex items-center gap-1.5 min-w-0">
+                <BookOpen className="w-4 h-4 text-fuchsia-300 shrink-0" />
+                <span className="truncate">STORY</span>
+              </span>
+              <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/45 text-fuchsia-200 leading-none shrink-0">
+                {storyClearedCount}/{STORY_CHAPTERS.length}
+              </span>
+            </button>
+
+            {/* 4. OFFLINE MISSIONS */}
+            <button
+              type="button"
+              onClick={onOpenMissions}
               className={`group relative overflow-hidden flex items-center justify-between ${GLASS_PANEL_CLASS} border-emerald-400/55 hover:border-emerald-300 text-white font-display font-bold tracking-wider transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer whitespace-nowrap touch-manipulation ${cardSizeClass}`}
             >
               <span
@@ -419,43 +408,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 aria-hidden="true"
               />
               <span className="relative flex items-center gap-1.5 min-w-0">
-                <Users className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="truncate">CO-OP</span>
+                <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="truncate">MISSIONS</span>
               </span>
-              {multiplayerRoomCode && multiplayerRoomMode === 'coop' ? (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 leading-none shrink-0">
-                  {multiplayerPlayerCount}/2
-                </span>
-              ) : (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 leading-none shrink-0">
-                  20M
-                </span>
-              )}
-            </button>
-
-            {/* 4. MULTIPLAYER */}
-            <button
-              type="button"
-              onClick={onOpenMultiplayer}
-              className={`group relative overflow-hidden flex items-center justify-between ${GLASS_PANEL_CLASS} border-sky-400/55 hover:border-sky-300 text-white font-display font-bold tracking-wider transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer whitespace-nowrap touch-manipulation ${cardSizeClass}`}
-            >
-              <span
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-sky-400/0 via-sky-300/14 to-sky-400/0 -translate-x-full group-hover:translate-x-full transition-transform duration-500"
-                aria-hidden="true"
-              />
-              <span className="relative flex items-center gap-1.5 min-w-0">
-                <Users className="w-4 h-4 text-sky-400 shrink-0" />
-                <span className="truncate">ONLINE</span>
+              <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 leading-none shrink-0">
+                {missionsCompletedCount}/{OFFLINE_MISSIONS.length}
               </span>
-              {multiplayerRoomCode && multiplayerRoomMode !== 'coop' ? (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 leading-none shrink-0">
-                  {multiplayerPlayerCount}/2
-                </span>
-              ) : (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 leading-none shrink-0">
-                  2P
-                </span>
-              )}
             </button>
 
             {/* 5. CHARACTERS */}
@@ -486,29 +444,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <span className="relative truncate">SHOP</span>
             </button>
 
-            {/* 7. FRIENDS */}
+            {/* 7. PILOT DOSSIER */}
             <button
               type="button"
-              onClick={onOpenFriends}
-              className={`group relative overflow-hidden flex items-center justify-between ${GLASS_PANEL_CLASS} border-cyan-400/50 hover:border-cyan-300 text-white font-display font-bold tracking-wider transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer whitespace-nowrap touch-manipulation ${cardSizeClass}`}
+              onClick={onOpenProfile}
+              className={`group relative overflow-hidden flex items-center ${GLASS_PANEL_CLASS} border-sky-400/50 hover:border-sky-300 text-white font-display font-bold tracking-wider transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.96] cursor-pointer whitespace-nowrap touch-manipulation ${cardSizeClass}`}
             >
               <span
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cyan-400/0 via-cyan-300/14 to-cyan-400/0 -translate-x-full group-hover:translate-x-full transition-transform duration-500"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-sky-400/0 via-sky-300/14 to-sky-400/0 -translate-x-full group-hover:translate-x-full transition-transform duration-500"
                 aria-hidden="true"
               />
-              <span className="relative flex items-center gap-1.5 min-w-0">
-                <UserPlus className="w-4 h-4 text-cyan-300 shrink-0" />
-                <span className="truncate">FRIENDS</span>
-              </span>
-              {friendsNotificationCount > 0 ? (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 leading-none shrink-0">
-                  {friendsNotificationCount}
-                </span>
-              ) : onlineFriendsCount > 0 ? (
-                <span className="relative font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400/20 border border-emerald-400/50 text-emerald-200 leading-none shrink-0">
-                  {onlineFriendsCount}
-                </span>
-              ) : null}
+              <UserCircle2 className="relative w-4 h-4 text-sky-300 shrink-0" />
+              <span className="relative truncate">PILOT</span>
             </button>
 
             {/* 8. ACHIEVEMENTS */}

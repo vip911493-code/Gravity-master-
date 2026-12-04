@@ -14,36 +14,18 @@ import {
   Shield,
   Timer,
   Unlock,
-  Users,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import { isFullscreenSupported, ViewportState } from '../game/fullscreen';
-import { ConnectionStatus, RoomMode } from '../game/multiplayerTypes';
 import { GravityDir, HudSnapshot } from '../game/types';
-
-export interface HudMultiplayerInfo {
-  roomCode: string;
-  mode?: RoomMode;
-  connectionStatus: ConnectionStatus;
-  peerName: string | null;
-  peerOnline: boolean;
-  peerFinished: boolean;
-  peerFinishTime: number | null;
-  latencyMs: number | null;
-  notice: string | null;
-  peerReconnecting?: { name: string; remainingSeconds: number } | null;
-  onCoopRevive?: () => void;
-  onCoopStasisRequest?: () => void;
-}
 
 interface GameHudProps {
   hud: HudSnapshot;
   coins: number;
   audioEnabled: boolean;
   viewport: ViewportState;
-  multiplayerInfo?: HudMultiplayerInfo | null;
   onPause: () => void;
   onRestart: () => void;
   onToggleMute: () => void;
@@ -71,7 +53,6 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
   coins,
   audioEnabled,
   viewport,
-  multiplayerInfo,
   onPause,
   onRestart,
   onToggleMute,
@@ -84,49 +65,26 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
 
   const isCompact = viewport.isCompactLandscape;
   const btnSize = isCompact ? 'w-10 h-10' : 'w-11 h-11';
-  const tm = hud.isCoop ? hud.coopTeammate : null;
+
+  const modeBadgeClass = hud.boss
+    ? 'text-rose-400'
+    : hud.isStory
+      ? 'text-violet-300'
+      : hud.isMission
+        ? 'text-emerald-300'
+        : 'text-cyan-400';
+
+  const modeBadgeText =
+    hud.boss && hud.levelNumber > 100
+      ? `BOSS ${String(Math.max(1, hud.levelNumber - 100)).padStart(2, '0')}`
+      : hud.isStory
+        ? `CH ${levelCode}`
+        : hud.isMission
+          ? `M${levelCode}`
+          : `SEC ${levelCode}`;
 
   return (
-    <>
-      {/* Projected Co-op Teammate Directional / Status Marker */}
-      {tm && (
-        <div className="fixed inset-0 z-10 pointer-events-none overflow-hidden">
-          <div
-            className="absolute flex flex-col items-center gap-0.5 transition-transform duration-75"
-            style={{
-              left: `${(tm.screenX * 100).toFixed(2)}%`,
-              top: `${(tm.screenY * 100).toFixed(2)}%`,
-              transform: 'translate(-50%, -50%)',
-            }}
-          >
-            <div
-              className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-display font-bold shadow-lg whitespace-nowrap ${
-                tm.downed
-                  ? 'bg-amber-500/90 border-amber-200 text-slate-950 animate-pulse'
-                  : tm.atPortal
-                    ? 'bg-emerald-500/85 border-emerald-200 text-slate-950'
-                    : 'bg-[#071428]/90 border-cyan-400/70 text-cyan-100'
-              }`}
-            >
-              {!tm.onScreen && (
-                <span
-                  aria-hidden="true"
-                  className="inline-block text-[11px] leading-none"
-                  style={{ transform: `rotate(${tm.edgeAngleRad}rad)` }}
-                >
-                  ▶
-                </span>
-              )}
-              <span>{tm.name}</span>
-              <span className="font-mono-num opacity-90">{Math.round(tm.distance)}m</span>
-              {tm.downed && <span>· REVIVE</span>}
-              {!tm.downed && tm.atPortal && <span>· PORTAL</span>}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="fixed inset-x-0 top-0 z-20 safe-area-hud pointer-events-none flex flex-col gap-1.5">
+    <div className="fixed inset-x-0 top-0 z-20 safe-area-hud pointer-events-none flex flex-col gap-1.5">
       {/* Landscape HUD: Stats Top-Left, Buttons Top-Right */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         {/* Top-Left Telemetry Cluster */}
@@ -136,21 +94,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
           } pointer-events-auto shadow-[0_4px_20px_rgba(6,182,212,0.12)] overflow-x-auto min-w-0 max-w-full`}
         >
           <div className="flex items-center gap-1.5 font-display font-bold text-slate-100 whitespace-nowrap">
-            <span
-              className={
-                hud.boss
-                  ? 'text-rose-400'
-                  : hud.isCoop
-                    ? 'text-emerald-400'
-                    : 'text-cyan-400'
-              }
-            >
-              {hud.boss && hud.levelNumber > 100
-                ? `BOSS ${String(Math.max(1, hud.levelNumber - 100)).padStart(2, '0')}`
-                : hud.isCoop
-                  ? `CO-OP ${levelCode}`
-                  : `SEC ${levelCode}`}
-            </span>
+            <span className={modeBadgeClass}>{modeBadgeText}</span>
             <span className="hidden md:inline text-slate-200">{hud.levelName}</span>
           </div>
 
@@ -228,21 +172,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
             </>
           )}
 
-          {hud.isCoop && (hud.coopSyncGroupsTotal ?? 0) > 0 && (
-            <>
-              <span className="text-slate-700" aria-hidden="true">|</span>
-              <div
-                className="flex items-center gap-1 whitespace-nowrap text-emerald-300 font-display font-bold"
-                title="Simultaneous Co-op Locks Completed"
-              >
-                <span>
-                  SYNC {hud.coopSyncGroupsDone ?? 0}/{hud.coopSyncGroupsTotal}
-                </span>
-              </div>
-            </>
-          )}
-
-          {/* Portal Status (campaign sectors) */}
+          {/* Portal Status */}
           {(!hud.boss || hud.levelNumber <= 100) && (
             <>
               <span className="hidden sm:inline text-slate-700" aria-hidden="true">|</span>
@@ -269,7 +199,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
             </span>
           </div>
 
-          {/* Countdown Timer (for Time Challenge & timed extreme sectors) */}
+          {/* Countdown Timer */}
           {hud.timeRemaining != null && (
             <>
               <span className="text-slate-700" aria-hidden="true">|</span>
@@ -281,7 +211,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
                       ? 'bg-amber-500/18 border-amber-400/60 text-amber-200'
                       : 'bg-cyan-500/12 border-cyan-400/40 text-cyan-200'
                 }`}
-                title="Remaining Sector Time"
+                title="Remaining Time"
               >
                 <Timer className="w-3.5 h-3.5 shrink-0" />
                 <span>{Math.max(0, hud.timeRemaining).toFixed(1)}s</span>
@@ -295,7 +225,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
             {formatClock(hud.elapsedTime)}
           </span>
 
-          {/* Persistent Total Coins Wallet (visible on all screen sizes) */}
+          {/* Persistent Total Coins Wallet */}
           <span className="text-slate-700" aria-hidden="true">|</span>
           <div
             className="flex items-center gap-1 whitespace-nowrap"
@@ -343,7 +273,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
           <button
             type="button"
             onClick={onRestart}
-            aria-label="Restart sector"
+            aria-label="Restart level"
             className={`flex items-center justify-center ${btnSize} rounded-xl bg-[#081122]/88 border border-cyan-500/35 text-slate-200 hover:border-amber-400 hover:text-amber-300 active:scale-95 transition-all cursor-pointer touch-manipulation`}
           >
             <RotateCcw className="w-4 h-4" />
@@ -383,116 +313,6 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
           {hud.portalStatusNote}
         </div>
       )}
-
-      {/* Online Multiplayer Live Peer Status Strip */}
-      {multiplayerInfo && (
-        <div className="mx-auto flex flex-wrap items-center justify-center gap-2 bg-[#071124]/90 border border-sky-400/45 rounded-xl px-3 py-1 text-[11px] sm:text-xs text-slate-100 shadow-md">
-          <span className="flex items-center gap-1.5 font-display font-bold text-sky-300">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                multiplayerInfo.connectionStatus === 'connected'
-                  ? 'bg-emerald-400'
-                  : multiplayerInfo.connectionStatus === 'reconnecting'
-                    ? 'bg-amber-400 animate-pulse'
-                    : 'bg-rose-400'
-              }`}
-            />
-            <Users className="w-3.5 h-3.5" />
-            <span>ROOM {multiplayerInfo.roomCode}</span>
-            {multiplayerInfo.latencyMs !== null && (
-              <span className="font-mono-num text-[10px] text-slate-400">
-                ({multiplayerInfo.latencyMs}ms)
-              </span>
-            )}
-          </span>
-
-          <span className="text-slate-600" aria-hidden="true">|</span>
-
-          {multiplayerInfo.peerReconnecting ? (
-            <span className="text-amber-300 font-semibold animate-pulse">
-              {multiplayerInfo.peerReconnecting.name} reconnecting ({multiplayerInfo.peerReconnecting.remainingSeconds}s)
-            </span>
-          ) : multiplayerInfo.peerName ? (
-            <span className="flex items-center gap-1.5">
-              <span className="text-slate-300">{multiplayerInfo.peerName}</span>
-              {multiplayerInfo.peerFinished ? (
-                <span className="font-semibold text-emerald-300">
-                  Finished
-                  {multiplayerInfo.peerFinishTime !== null
-                    ? ` (${multiplayerInfo.peerFinishTime.toFixed(1)}s)`
-                    : ''}
-                </span>
-              ) : (
-                <span className={multiplayerInfo.peerOnline ? 'text-cyan-300' : 'text-rose-300'}>
-                  {multiplayerInfo.peerOnline ? 'Online' : 'Offline'}
-                </span>
-              )}
-            </span>
-          ) : (
-            <span className="text-amber-300">
-              {multiplayerInfo.notice ?? 'Peer left the match'}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Co-op Mission Live Status Banner & Revive / Stasis Actions */}
-      {hud.isCoop && (hud.coopStatusBanner || (hud.coopReviveProgress ?? 0) > 0 || hud.coopCanReviveTeammate || !hud.coopDowned) && (
-        <div className="mx-auto flex flex-col items-center gap-1.5">
-          {hud.coopStatusBanner && (
-            <div
-              className={`rounded-xl border px-3.5 py-1 text-center text-xs font-display font-semibold shadow-md ${
-                hud.coopDowned || hud.coopTeammate?.downed
-                  ? 'bg-amber-500/20 border-amber-400/75 text-amber-100'
-                  : 'bg-[#071526]/92 border-emerald-400/55 text-emerald-100'
-              }`}
-            >
-              {hud.coopStatusBanner}
-            </div>
-          )}
-
-          {(hud.coopReviveProgress ?? 0) > 0 && (
-            <div className="w-52 bg-[#081122]/95 border border-emerald-400/70 rounded-lg p-1.5 shadow-lg">
-              <div className="flex justify-between text-[10px] font-display font-bold text-emerald-300 mb-1">
-                <span>REVIVING TEAMMATE...</span>
-                <span className="font-mono-num">
-                  {Math.round((hud.coopReviveProgress ?? 0) * 100)}%
-                </span>
-              </div>
-              <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-400 transition-all duration-75"
-                  style={{ width: `${Math.min(100, Math.round((hud.coopReviveProgress ?? 0) * 100))}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 pointer-events-auto">
-            {hud.coopCanReviveTeammate && multiplayerInfo?.onCoopRevive && (
-              <button
-                type="button"
-                onClick={multiplayerInfo.onCoopRevive}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 font-display font-bold text-xs tracking-wide shadow-[0_0_20px_rgba(52,211,153,0.45)] cursor-pointer touch-manipulation"
-              >
-                REVIVE PARTNER
-              </button>
-            )}
-
-            {!hud.coopDowned && !hud.coopWaitingAtPortal && multiplayerInfo?.onCoopStasisRequest && (
-              <button
-                type="button"
-                onClick={multiplayerInfo.onCoopStasisRequest}
-                title="Enter Rescue Stasis Pod so your partner can revive you"
-                className="px-2.5 py-1 rounded-lg bg-[#081122]/85 hover:bg-amber-500/20 border border-amber-400/45 text-amber-200 font-display font-semibold text-[10px] tracking-wide cursor-pointer touch-manipulation"
-              >
-                SOS STASIS
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-      </div>
-    </>
+    </div>
   );
 });

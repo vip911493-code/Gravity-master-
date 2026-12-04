@@ -940,10 +940,28 @@ export function getWorldById(id: WorldThemeId): WorldTheme {
   return WORLDS.find((w) => w.id === id) ?? WORLDS[0];
 }
 
+export function getWorldByNumber(worldNumber: number): WorldTheme {
+  const idx = Math.max(0, Math.min(WORLDS.length - 1, Math.floor(worldNumber) - 1));
+  return WORLDS[idx] ?? WORLDS[0];
+}
+
 export function getWorldForLevel(levelNumber: number, levelId?: string): WorldTheme {
-  if (levelId && levelId.startsWith('coop-')) {
-    const worldIdx = Math.max(0, Math.min(WORLDS.length - 1, Math.floor((levelNumber - 1) / 2)));
-    return WORLDS[worldIdx];
+  if (levelId && levelId.startsWith('story-')) {
+    const parsed = Number.parseInt(levelId.replace('story-', ''), 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= WORLDS.length) {
+      return WORLDS[parsed - 1];
+    }
+  }
+
+  if (levelId && levelId.startsWith('mission-')) {
+    const parsed = Number.parseInt(levelId.replace('mission-', ''), 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const missionWorldMap = [1, 1, 2, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9, 9, 10];
+      const mappedWorld =
+        missionWorldMap[Math.min(missionWorldMap.length - 1, parsed - 1)] ?? 1;
+      const worldIdx = Math.max(0, Math.min(WORLDS.length - 1, mappedWorld - 1));
+      return WORLDS[worldIdx];
+    }
   }
 
   if (levelId && levelId.startsWith('boss-arena-')) {

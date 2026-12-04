@@ -840,6 +840,36 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     metric: 'bossesDefeated',
     target: 10,
   },
+  {
+    id: 'ach-story-initiate',
+    title: 'Chronicle Awakening',
+    description: 'Clear 3 Story Mode chapters across the fractured Galaxy Worlds.',
+    icon: 'compass',
+    rewardCoins: 350,
+    rewardCrystals: 6,
+    metric: 'storyChaptersCleared',
+    target: 3,
+  },
+  {
+    id: 'ach-story-complete',
+    title: 'Savior of the Continuum',
+    description: 'Complete all 10 Story Mode chapters in Beyond Gravity.',
+    icon: 'trophy',
+    rewardCoins: 2400,
+    rewardCrystals: 45,
+    metric: 'storyChaptersCleared',
+    target: 10,
+  },
+  {
+    id: 'ach-mission-specialist',
+    title: 'Tactical Vanguard',
+    description: 'Complete 10 Offline Tactical Missions.',
+    icon: 'shield',
+    rewardCoins: 1500,
+    rewardCrystals: 28,
+    metric: 'missionsCompleted',
+    target: 10,
+  },
 ];
 
 export interface ResolvedAppearanceSpec {
@@ -1316,6 +1346,10 @@ export function getAchievementProgress(ach: AchievementDef, save: SaveData): num
   switch (ach.metric) {
     case 'sectorsCompleted':
       return Object.values(save.levelStats).filter((s) => s.completed).length;
+    case 'storyChaptersCleared':
+      return Object.values(save.storyStats ?? {}).filter((s) => s.completed).length;
+    case 'missionsCompleted':
+      return Object.values(save.missionStats ?? {}).filter((s) => s.completed).length;
     case 'coinsEarned':
       return Math.max(save.stats.totalCoinsEarned, save.stats.totalCoinsCollected * 15);
     case 'coinsCollected':

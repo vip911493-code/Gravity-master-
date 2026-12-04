@@ -73,7 +73,7 @@ import {
   BossHudSnapshot,
   CameraMode,
   CoinDef,
-  CoopTeammateHudInfo,
+  EnemyDef,
   FailSummary,
   GamePhase,
   GraphicsQuality,
@@ -88,11 +88,6 @@ import {
   Vec3Tuple,
   VictorySummary,
 } from './types';
-import {
-  CoopRoomStateSync,
-  MultiplayerGameEvent,
-  RemotePlayerSyncState,
-} from './multiplayerTypes';
 import { isPlatformSolid } from './physics';
 
 // Module-scope reusable math objects (Zero-GC render loop)
@@ -228,6 +223,24 @@ interface BossMinion {
   colorHex: number;
 }
 
+interface SectorEnemyRuntime {
+  def: EnemyDef;
+  slot: PooledMinionSlot;
+  group: THREE.Group;
+  coreMat: THREE.MeshStandardMaterial;
+  ringMesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  shootTimer: number;
+  hurtFlash: number;
+  phaseOffset: number;
+  colorHex: number;
+  dead: boolean;
+}
+
 interface BossRuntimeState {
   hp: number;
   maxHp: number;
@@ -256,13 +269,6 @@ export interface EngineCallbacks {
   onPauseRequest: () => void;
   onRestartRequest: () => void;
   onContextLost: (lost: boolean) => void;
-  onLocalSyncState?: (state: Omit<RemotePlayerSyncState, 'clientId' | 'name'>) => void;
-  onLocalSyncEvent?: (event: MultiplayerGameEvent) => void;
-  onCoopSwitchesHeld?: (heldSwitchIds: string[], latchedSwitchIds: string[]) => void;
-  onCoopCollect?: (kind: 'crystal' | 'coin', id: string, value?: number) => void;
-  onCoopDowned?: (pos: Vec3Tuple) => void;
-  onCoopReviveTeammate?: (targetClientId?: string) => void;
-  onCoopPortalState?: (atPortal: boolean) => void;
 }
 
 const GRAVITY_Z_ANGLES: Record<GravityDir, number> = {
@@ -321,6 +327,7 @@ export class GravitySceneEngine {
   private bossBeams: BossBeamZone[] = [];
   private bossShockwaves: BossShockwave[] = [];
   private bossMinions: BossMinion[] = [];
+  private sectorEnemies: SectorEnemyRuntime[] = [];
   private resonanceBeams: ResonanceBeamFx[] = [];
   private bossVfxPool!: BossVfxPool;
   private portalLockedCooldown = 0;
@@ -330,40 +337,6 @@ export class GravitySceneEngine {
   private characterAnimator = new CharacterAnimator();
   private playerLight: THREE.PointLight;
   private appearance: PlayerAppearance = { ...DEFAULT_APPEARANCE };
-
-  // Online Multiplayer 2nd Player 3D Rig & Sync State
-  private multiplayerActive = false;
-  private remotePlayerRig: PlayerRig;
-  private remotePlayerAnim = new CharacterAnimator();
-  private remotePhysics: PhysicsState;
-  private remoteState: RemotePlayerSyncState | null = null;
-  private remoteTargetPos = new THREE.Vector3();
-  private remoteDisplayPos = new THREE.Vector3();
-  private remoteAppearanceKey = '';
-  private remoteNameSprite: THREE.Sprite | null = null;
-  private remoteNameTexture: THREE.CanvasTexture | null = null;
-  private remoteNameLabel = '';
-  private remoteShieldMesh: THREE.Mesh;
-  private syncEmitTimer = 0;
-
-  // Online Co-op Mission Runtime State
-  private coopMode = false;
-  private coopSpawnIndex: 0 | 1 = 0;
-  private coopLocalClientId: string | null = null;
-  private coopDowned = false;
-  private coopWaitingAtPortal = false;
-  private coopReviveProgress = 0;
-  private coopRevivesCount = 0;
-  private coopLastSafePos: Vec3Tuple = { x: 0, y: 0, z: 0 };
-  private coopLastSafeGravity: GravityDir = 'down';
-  private coopCompletedSyncGroups = new Set<string>();
-  private coopDownedPlayers: Record<string, Vec3Tuple> = {};
-  private coopPlayersAtPortal = new Set<string>();
-  private coopLastSentHeldKey = '';
-  private coopLastSentPortalState = false;
-  private coopStasisMesh: THREE.Mesh;
-  private coopRemoteBeaconMesh: THREE.Mesh;
-  private coopBeaconMat: THREE.MeshBasicMaterial;
 
   // Gravity Energy Effects & Special Power Visuals
   private shockwaveMesh: THREE.Mesh;
@@ -606,69 +579,6 @@ export class GravitySceneEngine {
     this.scene.add(this.playerRig.root);
     this.playerLight = new THREE.PointLight(0x22d3ee, 2.2, 8.5, 1.8);
     this.playerRig.root.add(this.playerLight);
-
-    // Online Multiplayer 2nd Player Rig + Shield + Overhead Nameplate
-    this.remotePlayerRig = createPlayerModel();
-    this.remotePlayerRig.root.visible = false;
-    this.scene.add(this.remotePlayerRig.root);
-    this.remoteShieldMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.95, 1),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.28,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        wireframe: true,
-      }),
-    );
-    this.remoteShieldMesh.visible = false;
-    this.remotePlayerRig.root.add(this.remoteShieldMesh);
-    this.remotePhysics = {
-      pos: { x: 0, y: 0, z: 0 },
-      vel: { x: 0, y: 0, z: 0 },
-      gravity: 'down',
-      grounded: true,
-      groundedPlatformId: null,
-      coyoteTimer: 0,
-      jumpBufferTimer: 0,
-      gravityCooldown: 0,
-      squash: 1,
-      facingYaw: Math.PI / 2,
-      runCycle: 0,
-      activeSwitches: new Set<string>(),
-      openedDoors: new Set<string>(),
-      dynamicPlatforms: new Map(),
-    };
-
-    this.coopStasisMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.92, 1),
-      new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        wireframe: true,
-      }),
-    );
-    this.coopStasisMesh.visible = false;
-    this.playerRig.root.add(this.coopStasisMesh);
-
-    this.coopBeaconMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      wireframe: true,
-    });
-    this.coopRemoteBeaconMesh = new THREE.Mesh(
-      new THREE.TorusKnotGeometry(0.65, 0.08, 36, 8),
-      this.coopBeaconMat,
-    );
-    this.coopRemoteBeaconMesh.visible = false;
-    this.scene.add(this.coopRemoteBeaconMesh);
 
     // 1. Gravity Shift Shockwave Ring
     this.shockwaveMat = new THREE.MeshBasicMaterial({
@@ -1037,6 +947,7 @@ export class GravitySceneEngine {
     this.bossBeams = [];
     this.bossShockwaves = [];
     this.bossMinions = [];
+    this.sectorEnemies = [];
     this.resonanceBeams = [];
   }
 
@@ -1152,6 +1063,9 @@ export class GravitySceneEngine {
         this.levelGroup.add(nv.group);
         this.nodeVisuals.set(node.id, nv);
       }
+    }
+
+    if (level.boss || (level.enemies && level.enemies.length > 0)) {
       this.levelGroup.add(this.bossAttackGroup);
     }
 
@@ -1170,26 +1084,11 @@ export class GravitySceneEngine {
 
   public resetLevelState(isMenuShowcase = false) {
     const level = this.currentLevel;
-    const useP2Spawn = this.coopMode && this.coopSpawnIndex === 1 && !isMenuShowcase;
-    const initialPos = useP2Spawn && level.spawnPosP2 ? level.spawnPosP2 : level.spawnPos;
-    const initialGrav =
-      useP2Spawn && level.initialGravityP2 ? level.initialGravityP2 : level.initialGravity;
+    const initialPos = level.spawnPos;
+    const initialGrav = level.initialGravity;
 
     this.activeSpawn = { ...initialPos };
     this.activeSpawnGravity = initialGrav;
-    this.coopDowned = false;
-    this.coopWaitingAtPortal = false;
-    this.coopReviveProgress = 0;
-    this.coopRevivesCount = 0;
-    this.coopCompletedSyncGroups.clear();
-    this.coopDownedPlayers = {};
-    this.coopPlayersAtPortal.clear();
-    this.coopLastSentHeldKey = '';
-    this.coopLastSentPortalState = false;
-    this.coopLastSafePos = { ...initialPos };
-    this.coopLastSafeGravity = initialGrav;
-    this.coopStasisMesh.visible = false;
-    this.coopRemoteBeaconMesh.visible = false;
     this.collectedCrystals.clear();
     this.collectedCoins.clear();
     this.usedGravityDirs = new Set<GravityDir>([initialGrav]);
@@ -1233,8 +1132,11 @@ export class GravitySceneEngine {
       this.scene.fog.density = this.activeWorld.fog.fogDensity;
     }
 
-    // Reset Boss State
+    // Reset Boss & Sector Enemy State
     this.clearBossAttacks();
+    if (level.enemies && level.enemies.length > 0) {
+      this.spawnSectorEnemies(level.enemies);
+    }
     if (level.boss) {
       this.bossState = {
         hp: level.boss.maxHp,
@@ -1439,12 +1341,6 @@ export class GravitySceneEngine {
     this.landingReticleGroup.visible = showPlayEffects;
     this.fluxMesh.visible = showPlayEffects;
     if (isMenu) {
-      this.remotePlayerRig.root.visible = false;
-      this.coopStasisMesh.visible = false;
-      this.coopRemoteBeaconMesh.visible = false;
-      if (this.remoteNameSprite) {
-        this.remoteNameSprite.visible = false;
-      }
       this.lobbyYawOffset = 0;
       this.lobbyDragActive = false;
       this.playerRig.root.position.set(0, -0.78, 0);
@@ -1490,425 +1386,10 @@ export class GravitySceneEngine {
     this.requestSingleRender(true);
   }
 
-  public setMultiplayerActive(active: boolean) {
-    this.multiplayerActive = active;
-    this.syncEmitTimer = 0;
-    if (!active) {
-      this.coopMode = false;
-      this.coopDowned = false;
-      this.coopWaitingAtPortal = false;
-      this.coopStasisMesh.visible = false;
-      this.coopRemoteBeaconMesh.visible = false;
-      this.setRemotePlayerState(null);
-    }
-    this.requestSingleRender(true);
-  }
-
-  public setCoopMode(enabled: boolean, spawnIndex: 0 | 1 = 0, localClientId: string | null = null) {
-    this.coopMode = enabled;
-    this.coopSpawnIndex = spawnIndex;
-    this.coopLocalClientId = localClientId;
-    if (!enabled) {
-      this.coopDowned = false;
-      this.coopWaitingAtPortal = false;
-      this.coopReviveProgress = 0;
-      this.coopStasisMesh.visible = false;
-      this.coopRemoteBeaconMesh.visible = false;
-    }
-    this.requestSingleRender(true);
-  }
-
   public restoreElapsedTime(seconds: number) {
     this.elapsedTime = Math.max(0, seconds);
     this.hazardSimTime = Math.max(0, seconds);
     this.emitHudSnapshot(true);
-  }
-
-  public applyCoopStateSync(coopState: CoopRoomStateSync) {
-    if (!this.coopMode || !this.physics) return;
-
-    const prevSwitches = this.physics.activeSwitches;
-    const prevDoors = this.physics.openedDoors;
-    const nextSwitches = new Set<string>([
-      ...coopState.latchedSwitches,
-      ...coopState.heldSwitches,
-    ]);
-    const nextDoors = new Set<string>(coopState.openedDoors);
-
-    for (const swId of nextSwitches) {
-      if (!prevSwitches.has(swId)) {
-        const swDef = this.currentLevel.switches?.find((s) => s.id === swId);
-        if (swDef) {
-          this.spawnBurst(swDef.pos, 0x10b981, 14, 4.4);
-        }
-        soundEngine.playSwitchActivate();
-      }
-    }
-    for (const grpId of coopState.completedSyncGroups) {
-      if (!this.coopCompletedSyncGroups.has(grpId)) {
-        soundEngine.playPortalUnlock();
-      }
-    }
-    for (const dId of nextDoors) {
-      if (!prevDoors.has(dId)) {
-        const dDef = this.currentLevel.doors?.find((d) => d.id === dId);
-        if (dDef) {
-          this.spawnBurst(dDef.pos, 0x10b981, 20, 5.8);
-        }
-        this.cameraShake = Math.max(this.cameraShake, 0.22);
-        soundEngine.playDoorUnlock();
-      }
-    }
-
-    this.physics.activeSwitches = nextSwitches;
-    this.physics.openedDoors = nextDoors;
-    this.coopCompletedSyncGroups = new Set(coopState.completedSyncGroups);
-    this.coopDownedPlayers = { ...coopState.downedPlayers };
-    this.coopPlayersAtPortal = new Set(coopState.playersAtPortal);
-    this.coopRevivesCount = coopState.revivesCount;
-
-    for (const cId of coopState.collectedCrystalIds) {
-      if (!this.collectedCrystals.has(cId)) {
-        this.collectedCrystals.add(cId);
-        const cr = this.currentLevel.crystals.find((c) => c.id === cId);
-        if (cr) {
-          this.score += cr.value ?? 100;
-          const vis = this.crystalVisuals.get(cId);
-          if (vis) vis.group.visible = false;
-        }
-      }
-    }
-    for (const cnId of coopState.collectedCoinIds) {
-      if (!this.collectedCoins.has(cnId)) {
-        this.collectedCoins.add(cnId);
-        const coin = this.levelCoins.find((c) => c.id === cnId);
-        if (coin) {
-          this.sessionCoinsEarned += coin.value ?? 15;
-          this.score += 50;
-          const vis = this.coinVisuals.get(cnId);
-          if (vis) vis.group.visible = false;
-        }
-      }
-    }
-
-    if (this.coopLocalClientId) {
-      const serverSaysLocalDowned = Boolean(coopState.downedPlayers[this.coopLocalClientId]);
-      if (this.coopDowned && !serverSaysLocalDowned) {
-        // Revived by partner!
-        this.coopDowned = false;
-        this.shields = this.maxShields;
-        this.damageGraceTimer = 2.0;
-        this.coopStasisMesh.visible = false;
-        this.playerRig.root.visible = true;
-        this.spawnBurst(this.physics.pos, 0x10b981, 28, 6.8);
-        soundEngine.playPortalUnlock();
-      } else if (!this.coopDowned && serverSaysLocalDowned) {
-        this.coopDowned = true;
-      }
-      this.coopWaitingAtPortal = coopState.playersAtPortal.includes(this.coopLocalClientId);
-    }
-
-    this.emitHudSnapshot(true);
-    this.requestSingleRender(false);
-  }
-
-  public requestTrapDowned() {
-    if (!this.coopMode || this.coopDowned || this.phase !== 'playing') return;
-    this.enterCoopDowned('Requested emergency stasis rescue pod.');
-  }
-
-  public tryManualCoopRevive() {
-    if (!this.coopMode || this.coopDowned || this.phase !== 'playing') return;
-    const remoteDown = this.getRemoteDownedEntry();
-    if (!remoteDown) return;
-    const dist = Math.hypot(
-      this.physics.pos.x - remoteDown.pos.x,
-      this.physics.pos.y - remoteDown.pos.y,
-      this.physics.pos.z - remoteDown.pos.z,
-    );
-    if (dist <= 3.2) {
-      this.coopReviveProgress = 0;
-      this.spawnBurst(remoteDown.pos, 0x10b981, 24, 6.2);
-      soundEngine.playPortalUnlock();
-      this.callbacks.onCoopReviveTeammate?.(remoteDown.clientId);
-    }
-  }
-
-  public triggerCoopVictory(
-    sharedTimeSeconds: number,
-    stars: number,
-    partnerName?: string | null,
-    coopRevives = 0,
-    coopSyncGroupsDone = 0,
-  ) {
-    if (this.phase === 'victory') return;
-    this.phase = 'victory';
-    this.elapsedTime = sharedTimeSeconds;
-    this.coopWaitingAtPortal = false;
-    soundEngine.playPortalWin();
-    this.spawnBurst(this.currentLevel.portalPos, 0x10b981, 42, 8.5);
-    this.emitVictorySummary({
-      isCoop: true,
-      elapsedTime: sharedTimeSeconds,
-      stars,
-      coopPartnerName: partnerName ?? this.remoteState?.name ?? 'Partner',
-      coopRevives,
-      coopSyncGroupsDone,
-    });
-  }
-
-  public triggerCoopBothDowned(reason = 'Both pilots entered stasis collapse!') {
-    if (this.phase === 'failed') return;
-    this.phase = 'failed';
-    this.respawnTimer = 0;
-    this.landingReticleGroup.visible = false;
-    this.fluxMesh.visible = false;
-    soundEngine.playLevelFail();
-    this.emitHudSnapshot(true);
-    this.callbacks.onFailed({
-      levelId: this.currentLevel.id,
-      levelNumber: this.currentLevel.number,
-      levelName: this.currentLevel.name,
-      crystalsCollected: this.collectedCrystals.size,
-      totalCrystals: this.currentLevel.crystals.length,
-      elapsedTime: this.elapsedTime,
-      score: this.score,
-      reason,
-    });
-  }
-
-  private getRemoteDownedEntry(): { clientId: string; pos: Vec3Tuple } | null {
-    for (const [cid, pos] of Object.entries(this.coopDownedPlayers)) {
-      if (cid !== this.coopLocalClientId) {
-        return { clientId: cid, pos };
-      }
-    }
-    return null;
-  }
-
-  public clearRemotePlayer() {
-    this.setRemotePlayerState(null);
-  }
-
-  private ensureRemoteNameSprite(name: string) {
-    const clean = name.trim().slice(0, 18) || 'Player 2';
-    if (this.remoteNameSprite && this.remoteNameLabel === clean) return;
-    this.remoteNameLabel = clean;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 72;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const r = 18;
-      ctx.fillStyle = 'rgba(7, 15, 34, 0.88)';
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(8, 10, canvas.width - 16, canvas.height - 20, r);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.arc(34, canvas.height / 2, 7, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(clean, 52, canvas.height / 2 + 1, canvas.width - 72);
-    }
-
-    if (this.remoteNameTexture) {
-      this.remoteNameTexture.dispose();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this.remoteNameTexture = tex;
-
-    if (!this.remoteNameSprite) {
-      const mat = new THREE.SpriteMaterial({
-        map: tex,
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.scale.set(2.5, 0.56, 1);
-      sprite.renderOrder = 20;
-      this.scene.add(sprite);
-      this.remoteNameSprite = sprite;
-    } else {
-      const mat = this.remoteNameSprite.material as THREE.SpriteMaterial;
-      mat.map = tex;
-      mat.needsUpdate = true;
-    }
-  }
-
-  public setRemotePlayerState(state: RemotePlayerSyncState | null) {
-    if (!state) {
-      this.remoteState = null;
-      this.remotePlayerRig.root.visible = false;
-      this.remoteShieldMesh.visible = false;
-      if (this.remoteNameSprite) {
-        this.remoteNameSprite.visible = false;
-      }
-      return;
-    }
-
-    const firstPacket = !this.remoteState;
-    this.remoteState = state;
-    this.remoteTargetPos.set(state.pos.x, state.pos.y, state.pos.z);
-    if (firstPacket) {
-      this.remoteDisplayPos.copy(this.remoteTargetPos);
-      this.remotePlayerAnim.reset();
-    }
-
-    const appKey = `${state.appearance.skinId}|${state.appearance.armorId}|${state.appearance.effectId}|${state.appearance.primaryColorId}|${state.appearance.accentColorId}`;
-    if (appKey !== this.remoteAppearanceKey) {
-      this.remoteAppearanceKey = appKey;
-      applyPlayerAppearance(this.remotePlayerRig, state.appearance);
-    }
-
-    const spec = resolveAppearanceSpec(state.appearance);
-    const hex = state.gravity === 'down' ? spec.energyEmissiveHex : GRAVITY_ACCENT_HEX[state.gravity];
-    this.remotePlayerRig.ringMaterial.color.setHex(hex);
-    this.remotePlayerRig.ringMaterial.emissive.setHex(hex);
-    this.remotePlayerRig.bootMaterials.forEach((m) => {
-      m.color.setHex(hex);
-      m.emissive.setHex(hex);
-    });
-
-    this.ensureRemoteNameSprite(state.name);
-    if (this.remoteNameSprite) {
-      this.remoteNameSprite.visible = this.multiplayerActive && this.phase !== 'menu' && !state.dead;
-    }
-    this.requestSingleRender(false);
-  }
-
-  public triggerRemotePlayerEvent(ev: MultiplayerGameEvent) {
-    if (!this.multiplayerActive || this.phase === 'menu') return;
-    if (ev.kind === 'jump') {
-      this.spawnBurst(ev.pos, GRAVITY_ACCENT_HEX[ev.gravity], 8, 3.6);
-    } else if (ev.kind === 'gravity_shift') {
-      this.remotePlayerAnim.triggerGravitySwitch();
-      this.spawnBurst(ev.pos, GRAVITY_ACCENT_HEX[ev.gravity], 16, 5.4);
-    } else if (ev.kind === 'respawn') {
-      this.remotePlayerAnim.reset();
-      this.spawnBurst(ev.pos, GRAVITY_ACCENT_HEX[ev.gravity], 18, 5.2);
-    } else if (ev.kind === 'crystal') {
-      this.spawnBurst(ev.pos, 0x38bdf8, 12, 4.4);
-    } else if (ev.kind === 'finish') {
-      this.spawnBurst(this.currentLevel.portalPos, 0x10b981, 24, 7.2);
-    }
-  }
-
-  private emitLocalSyncState(force = false) {
-    if (!this.multiplayerActive || !this.callbacks.onLocalSyncState || !this.physics) return;
-    if (!force && this.syncEmitTimer < 0.033) return;
-    this.syncEmitTimer = 0;
-    this.callbacks.onLocalSyncState({
-      pos: { x: this.physics.pos.x, y: this.physics.pos.y, z: this.physics.pos.z },
-      vel: { x: this.physics.vel.x, y: this.physics.vel.y, z: this.physics.vel.z },
-      gravity: this.physics.gravity,
-      grounded: this.physics.grounded,
-      facingYaw: this.physics.facingYaw,
-      squash: this.physics.squash,
-      appearance: this.appearance,
-      shieldActive: this.shieldTimer > 0,
-      timeFrozen: this.timeFreezeTimer > 0,
-      dashActive: this.dashTimer > 0,
-      dead: this.respawnTimer > 0 || this.phase === 'failed',
-      score: this.score,
-      crystalsCollected: this.collectedCrystals.size,
-      ts: Date.now(),
-    });
-  }
-
-  private updateRemotePlayerVisuals(dt: number, totalTime: number) {
-    if (!this.multiplayerActive || !this.remoteState || this.phase === 'menu') {
-      this.remotePlayerRig.root.visible = false;
-      this.coopRemoteBeaconMesh.visible = false;
-      if (this.remoteNameSprite) this.remoteNameSprite.visible = false;
-      return;
-    }
-
-    const st = this.remoteState;
-    const distSq = this.remoteDisplayPos.distanceToSquared(this.remoteTargetPos);
-    if (distSq > 36) {
-      this.remoteDisplayPos.copy(this.remoteTargetPos);
-    } else {
-      const alpha = 1 - Math.exp(-22 * dt);
-      this.remoteDisplayPos.lerp(this.remoteTargetPos, alpha);
-    }
-
-    const remoteDown = this.coopMode ? this.getRemoteDownedEntry() : null;
-    if (remoteDown) {
-      this.coopRemoteBeaconMesh.visible = true;
-      this.coopRemoteBeaconMesh.position.set(
-        remoteDown.pos.x,
-        remoteDown.pos.y,
-        remoteDown.pos.z,
-      );
-      this.coopRemoteBeaconMesh.rotation.z = totalTime * 2.8;
-      this.coopRemoteBeaconMesh.rotation.y = totalTime * 2.1;
-      const pulse = 0.85 + 0.2 * Math.sin(totalTime * 7);
-      this.coopRemoteBeaconMesh.scale.setScalar(pulse);
-    } else {
-      this.coopRemoteBeaconMesh.visible = false;
-    }
-
-    if (st.dead && !remoteDown) {
-      this.remotePlayerRig.root.visible = false;
-      if (this.remoteNameSprite) this.remoteNameSprite.visible = false;
-      return;
-    }
-
-    const displayName = remoteDown ? `REVIVE ${st.name}` : st.name;
-    this.ensureRemoteNameSprite(displayName);
-
-    this.remotePlayerRig.root.visible = true;
-    this.remotePlayerRig.root.position.copy(this.remoteDisplayPos);
-    const targetRoll = GRAVITY_Z_ANGLES[st.gravity];
-    _quatTarget.setFromAxisAngle(_zAxis, targetRoll);
-    this.remotePlayerRig.root.quaternion.slerp(_quatTarget, 1 - Math.exp(-15 * dt));
-
-    this.remotePlayerRig.bodyGroup.rotation.y = st.facingYaw;
-    const sq = st.squash || 1;
-    const invSq = 1 / Math.sqrt(Math.max(0.5, sq));
-    this.remotePlayerRig.bodyGroup.scale.set(invSq, sq, invSq);
-
-    this.remotePhysics.pos.x = this.remoteDisplayPos.x;
-    this.remotePhysics.pos.y = this.remoteDisplayPos.y;
-    this.remotePhysics.pos.z = this.remoteDisplayPos.z;
-    this.remotePhysics.vel.x = st.vel.x;
-    this.remotePhysics.vel.y = st.vel.y;
-    this.remotePhysics.vel.z = st.vel.z;
-    this.remotePhysics.gravity = st.gravity;
-    this.remotePhysics.grounded = st.grounded;
-    this.remotePhysics.facingYaw = st.facingYaw;
-    this.remotePhysics.squash = sq;
-    this.remotePlayerAnim.update(this.remotePlayerRig, this.remotePhysics, dt, totalTime);
-
-    this.remoteShieldMesh.visible = Boolean(st.shieldActive);
-    if (this.remoteShieldMesh.visible) {
-      this.remoteShieldMesh.rotation.y = totalTime * 2.2;
-      this.remoteShieldMesh.rotation.x = totalTime * 1.4;
-    }
-
-    if (this.remoteNameSprite) {
-      const gVec = getGravityVector(st.gravity);
-      this.remoteNameSprite.visible = true;
-      const labelOrigin = remoteDown ? remoteDown.pos : this.remoteDisplayPos;
-      this.remoteNameSprite.position.set(
-        labelOrigin.x - gVec.x * 1.42,
-        labelOrigin.y - gVec.y * 1.42,
-        labelOrigin.z + 0.15,
-      );
-    }
   }
 
   public setGraphicsQuality(quality: GraphicsQuality) {
@@ -2117,6 +1598,17 @@ export class GravitySceneEngine {
         }
       }
 
+      // Damage or destroy autonomous sector enemies caught in blast radius
+      for (let i = this.sectorEnemies.length - 1; i >= 0; i--) {
+        const enemy = this.sectorEnemies[i];
+        if (enemy.dead) continue;
+        const dx = enemy.pos.x - this.physics.pos.x;
+        const dy = enemy.pos.y - this.physics.pos.y;
+        if (dx * dx + dy * dy <= 9.8 * 9.8) {
+          this.damageSectorEnemy(enemy, 2);
+        }
+      }
+
       // Direct core shockwave damage to Boss (2x bonus when Core is Exposed!)
       if (this.bossState && !this.bossState.defeated) {
         const bDist = Math.hypot(
@@ -2224,14 +1716,6 @@ export class GravitySceneEngine {
     this.spawnBurst(this.physics.pos, GRAVITY_ACCENT_HEX[dir], 16, 5.6);
     this.spawnBurst(this.physics.pos, 0xe0f2fe, 8, 4.2);
     soundEngine.playGravityShift(dir);
-    if (this.multiplayerActive && !forceDisruption) {
-      this.callbacks.onLocalSyncEvent?.({
-        kind: 'gravity_shift',
-        pos: { ...this.physics.pos },
-        gravity: dir,
-      });
-      this.emitLocalSyncState(true);
-    }
     this.emitHudSnapshot(true);
   }
 
@@ -2534,55 +2018,7 @@ export class GravitySceneEngine {
     this.triggerRespawn(reason);
   }
 
-  private enterCoopDowned(_reason: string) {
-    if (this.coopDowned) return;
-    this.coopDowned = true;
-    this.deaths += 1;
-    this.shields = 0;
-    this.hitstopTimer = 0.06;
-    this.cameraShake = 0.36;
-    this.physics.pos = { ...this.coopLastSafePos };
-    this.physics.vel = { x: 0, y: 0, z: 0 };
-    this.physics.gravity = this.coopLastSafeGravity;
-    this.updatePlayerPolarityVisuals(this.coopLastSafeGravity);
-    this.coopStasisMesh.visible = true;
-    this.playerRig.root.visible = true;
-    this.playerRig.root.position.set(this.physics.pos.x, this.physics.pos.y, this.physics.pos.z);
-    this.spawnBurst(this.physics.pos, 0xf59e0b, 22, 6.0);
-    soundEngine.playHazardHit();
-    if (this.coopWaitingAtPortal) {
-      this.coopWaitingAtPortal = false;
-      this.coopLastSentPortalState = false;
-      this.callbacks.onCoopPortalState?.(false);
-    }
-    if (this.coopLastSentHeldKey) {
-      this.coopLastSentHeldKey = '';
-      this.callbacks.onCoopSwitchesHeld?.([], []);
-    }
-    this.callbacks.onCoopDowned?.({ ...this.physics.pos });
-    this.emitLocalSyncState(true);
-    this.emitHudSnapshot(true);
-  }
-
   private triggerRespawn(reason = 'Shield integrity depleted by chamber hazard.') {
-    if (this.coopMode) {
-      if (this.coopDowned) return;
-      this.shields = Math.max(0, this.shields - 1);
-      if (this.shields <= 0 || reason.includes('boundary')) {
-        this.enterCoopDowned(reason);
-        return;
-      }
-      this.deaths += 1;
-      this.hitstopTimer = 0.06;
-      this.cameraShake = 0.38;
-      this.spawnBurst(this.physics.pos, 0xf43f5e, 20, 6.8);
-      this.playerRig.root.visible = false;
-      this.respawnTimer = 0.28;
-      soundEngine.playHazardHit();
-      this.emitHudSnapshot(true);
-      return;
-    }
-
     this.deaths += 1;
     this.shields = Math.max(0, this.shields - 1);
     this.hitstopTimer = 0.06;
@@ -2602,6 +2038,8 @@ export class GravitySceneEngine {
         levelNumber: this.currentLevel.number,
         levelName: this.currentLevel.name,
         isBoss: Boolean(this.currentLevel.boss),
+        isStory: Boolean(this.currentLevel.isStory),
+        isMission: Boolean(this.currentLevel.isMission),
         bossName: this.currentLevel.boss?.name,
         bossHpRemainingPct: this.bossState
           ? Math.max(0, Math.round((this.bossState.hp / this.bossState.maxHp) * 100))
@@ -2623,19 +2061,9 @@ export class GravitySceneEngine {
   private finishVictory() {
     this.phase = 'victory';
     soundEngine.playPortalWin();
-    if (this.multiplayerActive) {
-      this.callbacks.onLocalSyncEvent?.({
-        kind: 'finish',
-        elapsedTime: this.elapsedTime,
-        score: this.score,
-        deaths: this.deaths,
-        crystalsCollected: this.collectedCrystals.size,
-      });
-      this.emitLocalSyncState(true);
-    }
     const fxOrigin = this.bossState ? this.bossState.pos : this.currentLevel.portalPos;
     this.spawnBurst(fxOrigin, 0x10b981, 36, 8.0);
-    if (this.currentLevel.number === 100 && !this.coopMode) {
+    if (this.currentLevel.number === 100 && !this.currentLevel.isStory && !this.currentLevel.isMission) {
       this.cameraShake = 0.72;
       this.fovKick = 5.4;
       this.playerLightBoost = 2.6;
@@ -2650,18 +2078,17 @@ export class GravitySceneEngine {
     this.emitVictorySummary();
   }
 
-  private emitVictorySummary(coopOverride?: {
-    isCoop: boolean;
-    elapsedTime: number;
-    stars: number;
-    coopPartnerName?: string | null;
-    coopRevives?: number;
-    coopSyncGroupsDone?: number;
-  }) {
+  private emitVictorySummary() {
     const totalCrystals = this.currentLevel.crystals.length;
     const collected = this.collectedCrystals.size;
-    const elapsed = coopOverride ? coopOverride.elapsedTime : this.elapsedTime;
-    const baseScore = this.currentLevel.boss ? 1200 : coopOverride ? 750 : 500;
+    const elapsed = this.elapsedTime;
+    const baseScore = this.currentLevel.boss
+      ? 1200
+      : this.currentLevel.isStory
+        ? 700
+        : this.currentLevel.isMission
+          ? 650
+          : 500;
     const crystalBonus = this.score;
     const timeBonus = Math.max(
       0,
@@ -2671,9 +2098,7 @@ export class GravitySceneEngine {
     const totalScore = baseScore + crystalBonus + timeBonus + noDeathBonus;
 
     let stars = 1;
-    if (coopOverride) {
-      stars = coopOverride.stars;
-    } else if (this.currentLevel.boss) {
+    if (this.currentLevel.boss) {
       stars = this.deaths === 0 ? 3 : this.deaths <= 1 ? 2 : 1;
     } else {
       if (collected >= Math.ceil(totalCrystals * 0.6)) stars = 2;
@@ -2689,11 +2114,9 @@ export class GravitySceneEngine {
       levelNumber: this.currentLevel.number,
       levelName: this.currentLevel.name,
       isBoss: Boolean(this.currentLevel.boss),
-      isCoop: Boolean(coopOverride?.isCoop),
-      coopPartnerName: coopOverride?.coopPartnerName ?? null,
-      coopRevives: coopOverride?.coopRevives ?? this.coopRevivesCount,
-      coopSyncGroupsDone:
-        coopOverride?.coopSyncGroupsDone ?? this.coopCompletedSyncGroups.size,
+      isMiniBoss: Boolean(this.currentLevel.boss?.isMiniBoss),
+      isStory: Boolean(this.currentLevel.isStory),
+      isMission: Boolean(this.currentLevel.isMission),
       bossId: this.currentLevel.boss?.id,
       bossName: this.currentLevel.boss?.name,
       bossRewardTitle: this.currentLevel.boss?.uniqueRewardName ?? null,
@@ -2928,6 +2351,61 @@ export class GravitySceneEngine {
     });
   }
 
+  private getEnemyAccentHex(def: EnemyDef): number {
+    if (def.accentColor !== undefined) return def.accentColor;
+    if (def.kind === 'warden') return 0xfbbf24;
+    if (def.kind === 'hunter') return 0xf43f5e;
+    if (def.kind === 'sniper') return 0xa78bfa;
+    return 0x22d3ee;
+  }
+
+  private spawnSectorEnemies(enemies: EnemyDef[]) {
+    for (let i = 0; i < enemies.length; i++) {
+      const def = enemies[i];
+      const colorHex = this.getEnemyAccentHex(def);
+      const slot = this.bossVfxPool.acquireMinion(
+        this.bossAttackGroup,
+        def.pos.x,
+        def.pos.y,
+        colorHex,
+        colorHex,
+      );
+      const scale = def.kind === 'warden' ? 1.32 : def.kind === 'hunter' ? 1.08 : 0.96;
+      slot.group.scale.set(scale, scale, scale);
+      this.sectorEnemies.push({
+        def,
+        slot,
+        group: slot.group,
+        coreMat: slot.coreMat,
+        ringMesh: slot.ring,
+        pos: new THREE.Vector3(def.pos.x, def.pos.y, def.pos.z),
+        vel: new THREE.Vector3(0, 0, 0),
+        hp: Math.max(1, def.hp),
+        maxHp: Math.max(1, def.hp),
+        radius: def.kind === 'warden' ? 0.72 : 0.54,
+        shootTimer: (def.fireInterval ?? 2.6) * (0.45 + (i % 3) * 0.2),
+        hurtFlash: 0,
+        phaseOffset: i * 1.15,
+        colorHex,
+        dead: false,
+      });
+    }
+  }
+
+  private damageSectorEnemy(enemy: SectorEnemyRuntime, amount: number) {
+    if (enemy.dead) return;
+    enemy.hp = Math.max(0, enemy.hp - amount);
+    enemy.hurtFlash = 0.24;
+    soundEngine.playBossHit();
+    this.spawnBurst(enemy.pos, enemy.colorHex, 14, 5.4);
+    if (enemy.hp <= 0) {
+      enemy.dead = true;
+      this.bossVfxPool.releaseMinion(this.bossAttackGroup, enemy.slot);
+      this.spawnBurst(enemy.pos, 0xfbbf24, 22, 6.8);
+      this.score += enemy.def.kind === 'warden' ? 180 : enemy.def.kind === 'hunter' ? 120 : 90;
+    }
+  }
+
   private computePortalLockState(): { locked: boolean; note: string | null } {
     if (this.currentLevel.boss && !this.currentLevel.portalUnlockOnBossDefeat) {
       return { locked: false, note: null };
@@ -3001,6 +2479,7 @@ export class GravitySceneEngine {
       name: boss.name,
       title: boss.title,
       battleTip: boss.battleTip,
+      isMiniBoss: boss.isMiniBoss,
       hp: st.hp,
       maxHp: st.maxHp,
       phase: st.phase,
@@ -3040,72 +2519,6 @@ export class GravitySceneEngine {
     }
 
     const lockState = this.computePortalLockState();
-
-    // Project teammate position for off-screen / on-screen HUD marker in Co-op Mode
-    let coopTeammate: CoopTeammateHudInfo | null = null;
-    let coopCanReviveTeammate = false;
-    let coopStatusBanner: string | null = null;
-
-    if (this.coopMode) {
-      const remoteDown = this.getRemoteDownedEntry();
-      const targetPos = remoteDown
-        ? remoteDown.pos
-        : this.remoteState
-          ? {
-              x: this.remoteDisplayPos.x,
-              y: this.remoteDisplayPos.y,
-              z: this.remoteDisplayPos.z,
-            }
-          : null;
-
-      if (targetPos) {
-        const dist = Math.hypot(
-          this.physics.pos.x - targetPos.x,
-          this.physics.pos.y - targetPos.y,
-          this.physics.pos.z - targetPos.z,
-        );
-        coopCanReviveTeammate = Boolean(remoteDown) && !this.coopDowned && dist <= 3.2;
-
-        _vec3A.set(targetPos.x, targetPos.y, targetPos.z).project(this.camera);
-        let sx = (_vec3A.x + 1) * 0.5;
-        let sy = (1 - _vec3A.y) * 0.5;
-        if (_vec3A.z > 1) {
-          sx = 1 - sx;
-          sy = 1 - sy;
-        }
-        const onScreen = sx >= 0.05 && sx <= 0.95 && sy >= 0.07 && sy <= 0.93 && _vec3A.z <= 1;
-        const edgeAngleRad = Math.atan2(sy - 0.5, sx - 0.5);
-        const remoteAtPortal = Boolean(
-          this.remoteState && this.coopPlayersAtPortal.has(this.remoteState.clientId),
-        );
-
-        coopTeammate = {
-          name: this.remoteState?.name ?? 'Partner',
-          distance: Math.round(dist * 10) / 10,
-          onScreen,
-          screenX: THREE.MathUtils.clamp(sx, 0.06, 0.94),
-          screenY: THREE.MathUtils.clamp(sy, 0.08, 0.92),
-          edgeAngleRad,
-          gravity: this.remoteState?.gravity ?? 'down',
-          downed: Boolean(remoteDown),
-          atPortal: remoteAtPortal,
-          shields: remoteDown ? 0 : 3,
-        };
-      }
-
-      if (this.coopDowned) {
-        coopStatusBanner = 'STASIS LOCKED · Waiting for your partner to approach and revive you!';
-      } else if (remoteDown) {
-        coopStatusBanner =
-          this.coopReviveProgress > 0.02
-            ? `REVIVING PARTNER… ${Math.round(this.coopReviveProgress * 100)}%`
-            : `PARTNER DOWNED (${coopTeammate?.distance ?? 0}m) · Move next to their Stasis Beacon to revive!`;
-      } else if (this.coopWaitingAtPortal) {
-        coopStatusBanner = 'PORTAL ANCHORED · Waiting for your partner to enter the Warp Portal!';
-      }
-    }
-
-    const totalSyncGroups = this.currentLevel.coopSimultaneousGroups?.length ?? 0;
     const timeRemaining = this.currentLevel.timeLimit
       ? Math.max(0, this.currentLevel.timeLimit - this.elapsedTime)
       : null;
@@ -3128,14 +2541,7 @@ export class GravitySceneEngine {
       this.currentLevel.boss && st
         ? `${Math.ceil(st.hp)}:${st.phase}:${st.introTimer > 0 ? st.introTimer.toFixed(1) : 0}:${st.warningLabel ?? ''}:${st.exposedTimer > 0 ? st.exposedTimer.toFixed(1) : 0}:${this.bossMinions.length}:${st.defeated ? 1 : 0}`
         : '';
-    const coopSig = this.coopMode
-      ? `${this.coopWaitingAtPortal ? 1 : 0}:${this.coopDowned ? 1 : 0}:${Math.round(this.coopReviveProgress * 100)}:${coopCanReviveTeammate ? 1 : 0}:${this.coopCompletedSyncGroups.size}:${this.coopRevivesCount}:${coopStatusBanner ?? ''}:${
-          coopTeammate
-            ? `${coopTeammate.name}:${Math.round(coopTeammate.distance)}:${coopTeammate.onScreen ? 1 : 0}:${(coopTeammate.screenX * 100).toFixed(1)}:${(coopTeammate.screenY * 100).toFixed(1)}:${coopTeammate.downed ? 1 : 0}:${coopTeammate.atPortal ? 1 : 0}`
-            : ''
-        }`
-      : '';
-    const sig = `${this.currentLevel.id}|${this.score}|${this.collectedCrystals.size}|${this.collectedCoins.size}|${this.physics.gravity}|${elapsedSec}|${timeRemKey}|${this.deaths}|${this.shields}|${this.physics.activeSwitches.size}|${lockState.locked ? 1 : 0}|${lockState.note ?? ''}|${activeCueTitle ?? ''}|${shieldActive ? 1 : 0}|${timeFrozen ? 1 : 0}|${powerSig}|${bossSig}|${coopSig}`;
+    const sig = `${this.currentLevel.id}|${this.score}|${this.collectedCrystals.size}|${this.collectedCoins.size}|${this.physics.gravity}|${elapsedSec}|${timeRemKey}|${this.deaths}|${this.shields}|${this.physics.activeSwitches.size}|${lockState.locked ? 1 : 0}|${lockState.note ?? ''}|${activeCueTitle ?? ''}|${shieldActive ? 1 : 0}|${timeFrozen ? 1 : 0}|${powerSig}|${bossSig}`;
 
     if (!force && sig === this.lastHudSignature) {
       return;
@@ -3169,16 +2575,8 @@ export class GravitySceneEngine {
       powers: this.buildPowerHudSlots(),
       shieldActive,
       timeFrozen,
-      isCoop: this.coopMode,
-      coopWaitingAtPortal: this.coopWaitingAtPortal,
-      coopDowned: this.coopDowned,
-      coopReviveProgress: this.coopReviveProgress,
-      coopCanReviveTeammate,
-      coopSyncGroupsDone: this.coopCompletedSyncGroups.size,
-      coopSyncGroupsTotal: totalSyncGroups,
-      coopRevivesCount: this.coopRevivesCount,
-      coopStatusBanner,
-      coopTeammate,
+      isStory: Boolean(this.currentLevel.isStory),
+      isMission: Boolean(this.currentLevel.isMission),
     });
   }
 
@@ -3678,17 +3076,7 @@ export class GravitySceneEngine {
           18,
           5.0,
         );
-        if (this.multiplayerActive) {
-          this.callbacks.onLocalSyncEvent?.({
-            kind: 'respawn',
-            pos: { ...this.physics.pos },
-            gravity: this.physics.gravity,
-            deaths: this.deaths,
-          });
-          this.emitLocalSyncState(true);
-        }
       }
-      this.updateRemotePlayerVisuals(dt, totalTime);
       this.syncPlatformMeshes(this.elapsedTime, totalTime);
       return;
     }
@@ -3796,26 +3184,9 @@ export class GravitySceneEngine {
       this.portalLockedCooldown = Math.max(0, this.portalLockedCooldown - dt);
     }
 
-    const move = this.coopDowned ? { x: 0, y: 0 } : this.getCombinedMoveInput();
-    const jumpPressed = this.coopDowned ? false : this.jumpQueued;
+    const move = this.getCombinedMoveInput();
+    const jumpPressed = this.jumpQueued;
     this.jumpQueued = false;
-
-    if (this.coopMode && this.coopDowned) {
-      this.physics.pos = { ...this.coopLastSafePos };
-      this.physics.vel = { x: 0, y: 0, z: 0 };
-      this.coopStasisMesh.visible = true;
-      this.coopStasisMesh.rotation.y = totalTime * 2.2;
-      this.coopStasisMesh.rotation.x = totalTime * 1.4;
-      this.syncPlatformMeshes(this.elapsedTime, totalTime);
-      this.playerRig.root.position.set(this.physics.pos.x, this.physics.pos.y, this.physics.pos.z);
-      this.characterAnimator.update(this.playerRig, this.physics, dt, totalTime);
-      this.updateRemotePlayerVisuals(dt, totalTime);
-      this.syncEmitTimer += dt;
-      this.emitLocalSyncState(false);
-      this.emitHudSnapshot(false);
-      return;
-    }
-    this.coopStasisMesh.visible = false;
 
     const events = stepPhysics(
       this.physics,
@@ -3827,47 +3198,12 @@ export class GravitySceneEngine {
         cameraMode: this.cameraMode,
         collectedCrystalsCount: this.collectedCrystals.size,
         hazardTime: this.hazardSimTime,
-        authoritativeCoopSync: this.coopMode,
       },
       prevTime,
       this.elapsedTime,
       dt,
       _stepEventsScratch,
     );
-
-    if (this.coopMode) {
-      const heldKey = events.touchingSwitchIds.slice().sort().join(',');
-      if (heldKey !== this.coopLastSentHeldKey || events.newlyLatchedSwitchIds.length > 0) {
-        this.coopLastSentHeldKey = heldKey;
-        this.callbacks.onCoopSwitchesHeld?.(
-          events.touchingSwitchIds,
-          events.newlyLatchedSwitchIds,
-        );
-      }
-
-      // Auto-revive progress when standing near a downed partner's Stasis Beacon
-      const remoteDown = this.getRemoteDownedEntry();
-      if (remoteDown) {
-        const dist = Math.hypot(
-          this.physics.pos.x - remoteDown.pos.x,
-          this.physics.pos.y - remoteDown.pos.y,
-          this.physics.pos.z - remoteDown.pos.z,
-        );
-        if (dist <= 2.45) {
-          this.coopReviveProgress += dt / 0.95;
-          if (this.coopReviveProgress >= 1) {
-            this.coopReviveProgress = 0;
-            this.spawnBurst(remoteDown.pos, 0x10b981, 24, 6.2);
-            soundEngine.playPortalUnlock();
-            this.callbacks.onCoopReviveTeammate?.(remoteDown.clientId);
-          }
-        } else {
-          this.coopReviveProgress = Math.max(0, this.coopReviveProgress - dt * 2.5);
-        }
-      } else {
-        this.coopReviveProgress = 0;
-      }
-    }
 
     // Sync platform visuals to exact post-physics elapsedTime so riders never lag 1 frame behind
     this.syncPlatformMeshes(this.elapsedTime, totalTime);
@@ -3883,6 +3219,16 @@ export class GravitySceneEngine {
       }
       if (Math.random() < dt * 26) {
         this.spawnBurst(this.physics.pos, 0x38bdf8, 2, 2.2);
+      }
+
+      // Dash-strike sector enemies along the dash corridor
+      for (const enemy of this.sectorEnemies) {
+        if (enemy.dead) continue;
+        const dx = enemy.pos.x - this.physics.pos.x;
+        const dy = enemy.pos.y - this.physics.pos.y;
+        if (dx * dx + dy * dy <= 2.15 * 2.15) {
+          this.damageSectorEnemy(enemy, 2);
+        }
       }
 
       if (this.currentLevel.boss && this.bossState && !this.bossState.defeated) {
@@ -3919,14 +3265,6 @@ export class GravitySceneEngine {
         8,
         3.6,
       );
-      if (this.multiplayerActive) {
-        this.callbacks.onLocalSyncEvent?.({
-          kind: 'jump',
-          pos: { ...this.physics.pos },
-          gravity: this.physics.gravity,
-        });
-        this.emitLocalSyncState(true);
-      }
     }
     if (events.landedIntensity > 0) {
       soundEngine.playLand(events.landedIntensity);
@@ -3965,13 +3303,7 @@ export class GravitySceneEngine {
     }
     if (events.hitHazard) {
       this.triggerDamageOrShieldBlock('Shield integrity depleted by chamber hazard.');
-      if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0 || this.coopDowned) return;
-    } else if (this.coopMode && this.physics.grounded && this.physics.groundedPlatformId) {
-      const gp = this.platformById.get(this.physics.groundedPlatformId);
-      if (!gp || (!gp.requiredSwitchIds?.length && gp.kind !== 'falling' && gp.kind !== 'vanish' && gp.kind !== 'timed')) {
-        this.coopLastSafePos = { ...this.physics.pos };
-        this.coopLastSafeGravity = this.physics.gravity;
-      }
+      if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
     }
 
     // Collect crystals (duplicate-safe within run)
@@ -3988,16 +3320,6 @@ export class GravitySceneEngine {
         this.spawnBurst(c.pos, 0x38bdf8, 18, 5.6);
         this.spawnBurst(c.pos, 0xfbbf24, 10, 4.0);
         soundEngine.playCrystal(this.collectedCrystals.size - 1);
-        if (this.coopMode) {
-          this.callbacks.onCoopCollect?.('crystal', c.id, c.value ?? 100);
-        }
-        if (this.multiplayerActive) {
-          this.callbacks.onLocalSyncEvent?.({
-            kind: 'crystal',
-            crystalId: c.id,
-            pos: { ...c.pos },
-          });
-        }
         this.emitHudSnapshot(true);
       }
     }
@@ -4017,9 +3339,6 @@ export class GravitySceneEngine {
         if (vis) vis.group.visible = false;
         this.spawnBurst(coin.pos, 0xfbbf24, 14, 5.0);
         soundEngine.playCoinCollect();
-        if (this.coopMode) {
-          this.callbacks.onCoopCollect?.('coin', coin.id, coinVal);
-        }
         this.emitHudSnapshot(true);
       }
     }
@@ -4041,18 +3360,24 @@ export class GravitySceneEngine {
           z: cp.pos.z,
         };
         this.activeSpawnGravity = cp.gravity;
-        if (this.coopMode) {
-          this.coopLastSafePos = { ...this.activeSpawn };
-          this.coopLastSafeGravity = this.activeSpawnGravity;
-        }
         this.spawnBurst(cp.pos, 0x10b981, 16, 4.5);
         soundEngine.playCheckpoint();
       }
     }
 
+    // Step Autonomous Sector Enemies
+    if (this.sectorEnemies.length > 0) {
+      this.stepSectorEnemies(dt, totalTime, isFrozen);
+      if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
+    }
+
     // Step Boss Battle Simulation
     if (this.currentLevel.boss && this.bossState) {
       this.stepBossBattle(dt, totalTime, isFrozen);
+      if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
+    } else if (this.bossProjectiles.length > 0) {
+      // Step projectiles fired by sector enemies when no boss is active
+      this.stepActiveProjectiles(dt, isFrozen);
       if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
     }
 
@@ -4065,20 +3390,7 @@ export class GravitySceneEngine {
       const inPortalSphere = pdx * pdx + pdy * pdy + pdz * pdz < 1.55 * 1.55;
       const curLock = this.computePortalLockState();
 
-      if (this.coopMode) {
-        const atUnlockedPortal = inPortalSphere && !curLock.locked && !this.coopDowned;
-        this.coopWaitingAtPortal = atUnlockedPortal;
-        if (atUnlockedPortal !== this.coopLastSentPortalState) {
-          this.coopLastSentPortalState = atUnlockedPortal;
-          this.callbacks.onCoopPortalState?.(atUnlockedPortal);
-        }
-        if (inPortalSphere && curLock.locked && this.portalLockedCooldown <= 0) {
-          this.portalLockedCooldown = 1.1;
-          soundEngine.playPlatformWarn();
-          this.spawnBurst(pPos, 0xf43f5e, 14, 4.5);
-          this.emitHudSnapshot(true);
-        }
-      } else if (inPortalSphere) {
+      if (inPortalSphere) {
         if (!curLock.locked) {
           this.finishVictory();
           return;
@@ -4293,11 +3605,186 @@ export class GravitySceneEngine {
     this.camera.lookAt(this.camLook);
     this.updateKeyLightTracking(this.camLook.x, this.camLook.y);
 
-    this.updateRemotePlayerVisuals(dt, totalTime);
-    this.syncEmitTimer += dt;
-    this.emitLocalSyncState(false);
-
     this.emitHudSnapshot(false);
+  }
+
+  private stepSectorEnemies(dt: number, totalTime: number, isFrozen: boolean) {
+    for (let i = 0; i < this.sectorEnemies.length; i++) {
+      const e = this.sectorEnemies[i];
+      if (e.dead) continue;
+
+      if (e.hurtFlash > 0) {
+        e.hurtFlash = Math.max(0, e.hurtFlash - dt);
+        e.coreMat.emissive.setHex(0xffffff);
+        e.coreMat.emissiveIntensity = 3.4;
+      } else {
+        e.coreMat.emissive.setHex(e.colorHex);
+        e.coreMat.emissiveIntensity =
+          e.shootTimer > 0 && e.shootTimer < 0.35
+            ? 2.8 + Math.sin(totalTime * 26) * 0.7
+            : isFrozen
+              ? 0.7
+              : 1.65 + Math.sin(totalTime * 6 + i) * 0.35;
+      }
+
+      if (!isFrozen) {
+        const tx = this.physics.pos.x - e.pos.x;
+        const ty = this.physics.pos.y - e.pos.y;
+        const dist = Math.max(0.05, Math.hypot(tx, ty));
+        const aggro = e.def.aggroRange ?? (e.def.kind === 'hunter' ? 14.5 : 16.5);
+        const speed = e.def.speed ?? (e.def.kind === 'hunter' ? 3.5 : 2.1);
+        const range = e.def.moveRange ?? (e.def.kind === 'sniper' ? 0.6 : 3.2);
+        const t = this.hazardSimTime * (speed / Math.max(1.2, range)) + e.phaseOffset;
+
+        if (e.def.kind === 'hunter' && dist <= aggro) {
+          const pursueSpeed = dist > 2.4 ? speed : speed * 0.45;
+          e.vel.x = THREE.MathUtils.lerp(e.vel.x, (tx / dist) * pursueSpeed, 1 - Math.exp(-3.4 * dt));
+          e.vel.y = THREE.MathUtils.lerp(e.vel.y, (ty / dist) * pursueSpeed, 1 - Math.exp(-3.4 * dt));
+          e.pos.addScaledVector(e.vel, dt);
+        } else if (e.def.kind === 'sniper') {
+          e.pos.x = e.def.pos.x + Math.sin(t * 0.65) * 0.35;
+          e.pos.y = e.def.pos.y + Math.cos(t * 1.1) * 0.45;
+        } else {
+          // patrol or warden oscillating smoothly around anchor
+          const axis = e.def.moveAxis ?? 'x';
+          const offset = Math.sin(t) * range;
+          if (axis === 'y') {
+            e.vel.x = 0;
+            e.vel.y = Math.cos(t) * speed;
+            e.pos.x = e.def.pos.x + Math.sin(t * 1.5) * 0.18;
+            e.pos.y = e.def.pos.y + offset;
+          } else {
+            e.vel.x = Math.cos(t) * speed;
+            e.vel.y = 0;
+            e.pos.x = e.def.pos.x + offset;
+            e.pos.y = e.def.pos.y + Math.sin(t * 1.6) * 0.22;
+          }
+        }
+
+        e.group.position.copy(e.pos);
+        e.group.rotation.z = THREE.MathUtils.clamp(-e.vel.x * 0.08, -0.28, 0.28);
+        e.ringMesh.rotation.z += dt * (e.def.kind === 'warden' ? 5.2 : 3.6);
+
+        const fireInterval = e.def.fireInterval ?? 0;
+        if (fireInterval > 0 && dist <= aggro) {
+          e.shootTimer -= dt;
+          if (e.shootTimer <= 0) {
+            e.shootTimer = fireInterval;
+            const projSpd = e.def.projectileSpeed ?? 8.5;
+            const baseAng = Math.atan2(ty, tx);
+            const spreadCount = Math.max(1, e.def.spreadCount ?? (e.def.kind === 'warden' ? 3 : 1));
+            for (let s = 0; s < spreadCount; s++) {
+              const ang = baseAng + (s - (spreadCount - 1) * 0.5) * 0.22;
+              this.spawnBossProjectile(
+                { x: e.pos.x, y: e.pos.y, z: 0 },
+                Math.cos(ang) * projSpd,
+                Math.sin(ang) * projSpd,
+                e.colorHex,
+              );
+            }
+          }
+        }
+      }
+
+      if (Math.abs(this.physics.pos.z) < 2.2) {
+        const dx = e.pos.x - this.physics.pos.x;
+        const dy = e.pos.y - this.physics.pos.y;
+        const hitR = e.radius + 0.42;
+        if (dx * dx + dy * dy < hitR * hitR) {
+          if (this.dashTimer > 0 || this.dashInvulnTimer > 0) {
+            this.damageSectorEnemy(e, 2);
+          } else {
+            const label =
+              e.def.kind === 'warden'
+                ? 'Gravity Warden'
+                : e.def.kind === 'hunter'
+                  ? 'Hunter Drone'
+                  : e.def.kind === 'sniper'
+                    ? 'Sentinel Turret'
+                    : 'Patrol Drone';
+            this.triggerDamageOrShieldBlock(`Struck by ${label}.`);
+            if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
+          }
+        }
+      }
+    }
+  }
+
+  private stepActiveProjectiles(dt: number, isFrozen: boolean) {
+    const boss = this.currentLevel.boss;
+    const st = this.bossState;
+    const bounds = this.currentLevel.bounds;
+
+    for (let i = this.bossProjectiles.length - 1; i >= 0; i--) {
+      const p = this.bossProjectiles[i];
+      if (!isFrozen || p.reflected) {
+        p.life -= dt;
+        if (p.homing && !p.reflected) {
+          const tx = this.physics.pos.x - p.pos.x;
+          const ty = this.physics.pos.y - p.pos.y;
+          const len = Math.max(0.1, Math.hypot(tx, ty));
+          p.vel.x += (tx / len) * 6.5 * dt;
+          p.vel.y += (ty / len) * 6.5 * dt;
+          const spd = p.vel.length();
+          if (spd > 9.5) p.vel.multiplyScalar(9.5 / spd);
+        }
+        p.pos.addScaledVector(p.vel, dt);
+        p.mesh.position.copy(p.pos);
+        p.mesh.rotation.z += dt * 7;
+        p.mesh.rotation.x += dt * 4;
+      }
+
+      let remove =
+        p.life <= 0 ||
+        (boss
+          ? Math.abs(p.pos.x - boss.homePos.x) > 19.5 || Math.abs(p.pos.y - boss.homePos.y) > 16.0
+          : p.pos.x < bounds.minX - 2 ||
+            p.pos.x > bounds.maxX + 2 ||
+            p.pos.y < bounds.minY - 2 ||
+            p.pos.y > bounds.maxY + 2);
+
+      if (!remove && p.reflected) {
+        if (st && !st.defeated) {
+          const dx = p.pos.x - st.pos.x;
+          const dy = p.pos.y - st.pos.y;
+          if (dx * dx + dy * dy < 1.95 * 1.95) {
+            remove = true;
+            const orbDmg = st.exposedTimer > 0 ? 70 : 40;
+            this.damageBoss(orbDmg);
+            if (st.defeated) return;
+          }
+        }
+        if (!remove) {
+          for (const enemy of this.sectorEnemies) {
+            if (enemy.dead) continue;
+            const dx = p.pos.x - enemy.pos.x;
+            const dy = p.pos.y - enemy.pos.y;
+            if (dx * dx + dy * dy < (enemy.radius + 0.6) * (enemy.radius + 0.6)) {
+              remove = true;
+              this.damageSectorEnemy(enemy, 2);
+              break;
+            }
+          }
+        }
+      } else if (!remove && !p.reflected) {
+        const dx = p.pos.x - this.physics.pos.x;
+        const dy = p.pos.y - this.physics.pos.y;
+        if (
+          Math.abs(this.physics.pos.z) < 2.2 &&
+          dx * dx + dy * dy < (p.radius + 0.42) * (p.radius + 0.42)
+        ) {
+          remove = true;
+          const sourceLabel = boss ? `${boss.name} plasma barrage` : 'enemy plasma fire';
+          this.triggerDamageOrShieldBlock(`Struck by ${sourceLabel}.`);
+          if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
+        }
+      }
+
+      if (remove) {
+        this.bossVfxPool.releaseProjectile(this.bossAttackGroup, p.slot);
+        this.bossProjectiles.splice(i, 1);
+      }
+    }
   }
 
   private stepBossBattle(dt: number, totalTime: number, isFrozen: boolean) {
@@ -4528,55 +4015,9 @@ export class GravitySceneEngine {
       }
     }
 
-    // Update Projectiles (enemy projectiles freeze when Time Freeze active, reflected projectiles keep flying!)
-    for (let i = this.bossProjectiles.length - 1; i >= 0; i--) {
-      const p = this.bossProjectiles[i];
-      if (!isFrozen || p.reflected) {
-        p.life -= dt;
-        if (p.homing && !p.reflected) {
-          const tx = this.physics.pos.x - p.pos.x;
-          const ty = this.physics.pos.y - p.pos.y;
-          const len = Math.max(0.1, Math.hypot(tx, ty));
-          p.vel.x += (tx / len) * 6.5 * dt;
-          p.vel.y += (ty / len) * 6.5 * dt;
-          const spd = p.vel.length();
-          if (spd > 9.5) p.vel.multiplyScalar(9.5 / spd);
-        }
-        p.pos.addScaledVector(p.vel, dt);
-        p.mesh.position.copy(p.pos);
-        p.mesh.rotation.z += dt * 7;
-        p.mesh.rotation.x += dt * 4;
-      }
-
-      let remove =
-        p.life <= 0 ||
-        Math.abs(p.pos.x - boss.homePos.x) > 19.5 ||
-        Math.abs(p.pos.y - boss.homePos.y) > 16.0;
-
-      if (!remove && p.reflected) {
-        const dx = p.pos.x - st.pos.x;
-        const dy = p.pos.y - st.pos.y;
-        if (dx * dx + dy * dy < 1.95 * 1.95) {
-          remove = true;
-          const orbDmg = st.exposedTimer > 0 ? 70 : 40;
-          this.damageBoss(orbDmg);
-          if (st.defeated) return;
-        }
-      } else if (!remove && !p.reflected) {
-        const dx = p.pos.x - this.physics.pos.x;
-        const dy = p.pos.y - this.physics.pos.y;
-        if (Math.abs(this.physics.pos.z) < 2.2 && dx * dx + dy * dy < (p.radius + 0.42) * (p.radius + 0.42)) {
-          remove = true;
-          this.triggerDamageOrShieldBlock(`Struck by ${boss.name} plasma barrage.`);
-          if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
-        }
-      }
-
-      if (remove) {
-        this.bossVfxPool.releaseProjectile(this.bossAttackGroup, p.slot);
-        this.bossProjectiles.splice(i, 1);
-      }
-    }
+    // Update Projectiles (shared across boss battles & sector enemies)
+    this.stepActiveProjectiles(dt, isFrozen);
+    if ((this.phase as GamePhase) !== 'playing' || this.respawnTimer > 0) return;
 
     // Update Ground / Ceiling Shockwaves
     for (let i = this.bossShockwaves.length - 1; i >= 0; i--) {
@@ -4983,31 +4424,46 @@ export class GravitySceneEngine {
         st.stageTimer = 1.2;
       }
     } else if (bossId === 'boss-aetherion') {
-      const cycle = st.attackIndex % 4;
+      const cycle = st.attackIndex % (st.phase >= 2 ? 5 : 4);
       if (cycle === 0) {
         st.pendingAttack = 'cross-laser';
-        st.warningLabel = 'AETHERION STAR-CROSS BEAM';
-        st.stageTimer = 1.1;
-        this.spawnBossBeamZone(st.pos.x - 14, st.pos.y, st.pos.x + 14, st.pos.y, 0.36, true, 1.1, 0xfbbf24);
-        this.spawnBossBeamZone(st.pos.x, st.pos.y - 11, st.pos.x, st.pos.y + 11, 0.36, true, 1.1, 0x22d3ee);
+        st.warningLabel =
+          st.phase === 3 ? 'AETHERION APOCALYPSE STAR-CROSS' : 'AETHERION STAR-CROSS BEAM';
+        st.stageTimer = st.phase === 3 ? 0.95 : 1.08;
+        this.spawnBossBeamZone(st.pos.x - 14, st.pos.y, st.pos.x + 14, st.pos.y, 0.36, true, st.stageTimer, 0xfbbf24);
+        this.spawnBossBeamZone(st.pos.x, st.pos.y - 11, st.pos.x, st.pos.y + 11, 0.36, true, st.stageTimer, 0x22d3ee);
       } else if (cycle === 1) {
         st.pendingAttack = 'gravity-pulse';
         st.telegraphDir = this.pickDisruptionDir(st.attackIndex);
         st.warningLabel = `CELESTIAL POLARITY SHIFT → ${st.telegraphDir.toUpperCase()}`;
-        st.stageTimer = 1.2;
+        st.stageTimer = st.phase === 3 ? 1.05 : 1.18;
       } else if (cycle === 2) {
         st.pendingAttack = 'meteor-slam';
         st.warningLabel = 'SUPERNOVA PILLAR SLAM';
-        st.stageTimer = 1.0;
+        st.stageTimer = st.phase === 3 ? 0.88 : 0.98;
         const px = THREE.MathUtils.clamp(st.telegraphAim.x, hx - 10, hx + 10);
         for (const ox of [px, px - 5.2, px + 5.2]) {
           const cx = THREE.MathUtils.clamp(ox, hx - 12, hx + 12);
-          this.spawnBossBeamZone(cx, hy - 10, cx, hy + 7.5, 0.65, true, 1.0, 0xf43f5e, 'column');
+          this.spawnBossBeamZone(cx, hy - 9.5, cx, hy + 8.5, 0.65, true, st.stageTimer, 0xf43f5e, 'column');
         }
+      } else if (cycle === 3) {
+        st.pendingAttack = st.phase >= 2 ? 'summon' : 'homing-void';
+        st.warningLabel =
+          st.phase >= 2
+            ? 'ASTRAL GUARDIANS DEPLOYING · BLAST/DASH'
+            : 'INFINITY SEEKER ORBS · USE BLAST (Q)';
+        st.stageTimer = 0.88;
       } else {
-        st.pendingAttack = 'homing-void';
-        st.warningLabel = 'INFINITY SEEKER ORBS · USE BLAST';
-        st.stageTimer = 0.9;
+        st.pendingAttack = st.phase === 3 ? 'dual-shockwave' : 'homing-void';
+        st.warningLabel =
+          st.phase === 3
+            ? 'CELESTIAL TWIN SHOCKWAVES · SHIFT OR FREEZE!'
+            : 'INFINITY SEEKER ORBS · BLAST TO REFLECT';
+        st.stageTimer = 0.92;
+        if (st.phase === 3) {
+          this.spawnBossBeamZone(hx - 14, hy - 6.8, hx + 14, hy - 6.8, 0.48, true, 0.92, 0xfbbf24);
+          this.spawnBossBeamZone(hx - 14, hy + 7.2, hx + 14, hy + 7.2, 0.48, true, 0.92, 0x22d3ee);
+        }
       }
     } else {
       const cycle = st.attackIndex % 4;
@@ -5119,7 +4575,10 @@ export class GravitySceneEngine {
       const spd = st.phase === 3 ? 11.4 : st.phase === 2 ? 9.8 : 8.4;
       this.spawnBossShockwave({ x: st.pos.x - 0.8, y: floorY, z: 0 }, -spd, 0, 0.72, 0.75, accent, 3.0);
       this.spawnBossShockwave({ x: st.pos.x + 0.8, y: floorY, z: 0 }, spd, 0, 0.72, 0.75, accent, 3.0);
-      if (st.pendingAttack === 'dual-shockwave' && (st.phase >= 2 || bossId === 'boss-magma-colossus' || bossId === 'boss-celestial-omega')) {
+      if (
+        st.pendingAttack === 'dual-shockwave' &&
+        (st.phase >= 2 || bossId === 'boss-magma-colossus' || bossId === 'boss-celestial-omega' || bossId === 'boss-aetherion')
+      ) {
         const ceilY = hy + 7.15;
         this.spawnBossShockwave({ x: st.pos.x - 0.8, y: ceilY, z: 0 }, -spd * 0.9, 0, 0.68, 0.68, secondary, 3.0);
         this.spawnBossShockwave({ x: st.pos.x + 0.8, y: ceilY, z: 0 }, spd * 0.9, 0, 0.68, 0.68, secondary, 3.0);
@@ -5271,10 +4730,6 @@ export class GravitySceneEngine {
     this.clearLevelObjects();
     this.bossVfxPool?.dispose();
     this.lobbyWorld?.dispose();
-    if (this.remoteNameTexture) {
-      this.remoteNameTexture.dispose();
-      this.remoteNameTexture = null;
-    }
     this.disposeMeshHierarchy(this.scene);
     this.envTex?.dispose();
     this.envTex = null;

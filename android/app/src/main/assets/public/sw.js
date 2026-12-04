@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
+define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -87,7 +87,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "9e18bd831ad86fdb713ceb63b3b26c20"
   }, {
     "url": "index.html",
-    "revision": "406aab4a92bf49e35018da83ddbfd795"
+    "revision": "a03b9f50041b514e6a15143b362134a7"
   }, {
     "url": "icon.svg",
     "revision": "85a8f70db7b96424d5650463a03b2d55"
@@ -101,10 +101,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/index-BcmJJXLH.js",
+    "url": "assets/index-Mi2l8zGU.js",
     "revision": null
   }, {
-    "url": "assets/index-BLn3h3iB.css",
+    "url": "assets/index-BlR5maBy.css",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
@@ -125,30 +125,15 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "pwa-maskable-512x512.png",
     "revision": "1d0fbb81d7287d80db00bc53787015dd"
   }, {
+    "url": "assets/aistudio/file_00000000fed8821193e7a868ed81ead1_bd244b88.png",
+    "revision": "5dc92631d8b9cfc1ff5c447270268c1c"
+  }, {
     "url": "manifest.webmanifest",
     "revision": "2b9615c5299f64042c065bc830edd65f"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
-    denylist: [/^\/api\//, /^\/ws\//, /^\/__\//]
+    denylist: [/^\/api\//]
   }));
-  workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "google-fonts-cache",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 10,
-      maxAgeSeconds: 31536000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
-  workbox.registerRoute(/^https:\/\/fonts\.gstatic\.com\/.*/i, new workbox.CacheFirst({
-    "cacheName": "gstatic-fonts-cache",
-    plugins: [new workbox.ExpirationPlugin({
-      maxEntries: 10,
-      maxAgeSeconds: 31536000
-    }), new workbox.CacheableResponsePlugin({
-      statuses: [0, 200]
-    })]
-  }), 'GET');
 
 }));

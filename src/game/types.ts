@@ -106,8 +106,6 @@ export interface PuzzleSwitchDef {
   requiredGravity?: GravityDir;
   latch?: boolean;
   accentColor?: number;
-  /** Group ID for switches that both players must activate simultaneously in Co-op Mode. */
-  coopSimultaneousGroup?: string;
   label?: string;
 }
 
@@ -142,10 +140,21 @@ export interface LevelBounds {
   maxZ: number;
 }
 
-export interface CoopSimultaneousGroupDef {
+export type EnemyKind = 'patrol' | 'sniper' | 'hunter' | 'warden';
+
+export interface EnemyDef {
   id: string;
-  label: string;
-  switchIds: [string, string];
+  kind: EnemyKind;
+  pos: Vec3Tuple;
+  hp: number;
+  moveAxis?: 'x' | 'y';
+  moveRange?: number;
+  speed?: number;
+  fireInterval?: number;
+  projectileSpeed?: number;
+  aggroRange?: number;
+  spreadCount?: number;
+  accentColor?: number;
 }
 
 export interface LevelDef {
@@ -158,12 +167,11 @@ export interface LevelDef {
   difficulty: 'Training' | 'Standard' | 'Expert';
   parTime: number;
   spawnPos: Vec3Tuple;
-  spawnPosP2?: Vec3Tuple;
   initialGravity: GravityDir;
-  initialGravityP2?: GravityDir;
   bounds: LevelBounds;
   platforms: PlatformDef[];
   hazards: HazardDef[];
+  enemies?: EnemyDef[];
   crystals: CrystalDef[];
   coins?: CoinDef[];
   checkpoints: CheckpointDef[];
@@ -178,9 +186,8 @@ export interface LevelDef {
   atmosphere?: 'standard' | 'dark-dimension' | 'legendary';
   timeLimit?: number;
   boss?: BossDef;
-  isCoop?: boolean;
-  coopSimultaneousGroups?: CoopSimultaneousGroupDef[];
-  coopRoleHint?: string;
+  isStory?: boolean;
+  isMission?: boolean;
 }
 
 export type BossId =
@@ -225,6 +232,7 @@ export interface BossDef {
   description: string;
   battleTip: string;
   difficulty: 'Guardian' | 'Overlord' | 'Apex';
+  isMiniBoss?: boolean;
   maxHp: number;
   maxPhases: 2 | 3;
   accentHex: number;
@@ -272,6 +280,7 @@ export interface BossHudSnapshot {
   name: string;
   title: string;
   battleTip: string;
+  isMiniBoss?: boolean;
   hp: number;
   maxHp: number;
   phase: 1 | 2 | 3;
@@ -423,6 +432,8 @@ export interface AchievementDef {
   rewardCrystals: number;
   metric:
     | 'sectorsCompleted'
+    | 'storyChaptersCleared'
+    | 'missionsCompleted'
     | 'coinsEarned'
     | 'coinsCollected'
     | 'crystalsCollected'
@@ -436,7 +447,7 @@ export interface AchievementDef {
   target: number;
 }
 
-export type ProfileAvatarMode = 'google' | 'suit' | 'preset';
+export type ProfileAvatarMode = 'suit' | 'preset';
 
 export type AvatarPresetId =
   | 'vanguard-crest'
@@ -459,13 +470,16 @@ export interface RecentCompletedLevel {
   stars: number;
   clearTime: number;
   isBoss?: boolean;
-  isCoop?: boolean;
+  isStory?: boolean;
+  isMission?: boolean;
   completedAtMs: number;
 }
 
 export interface PublicPlayerStats {
   levelsCompleted: number;
   highestUnlocked: number;
+  storyChaptersCleared: number;
+  missionsCompleted: number;
   totalStars: number;
   coins: number;
   crystals: number;
@@ -492,22 +506,86 @@ export interface BossStat {
   victories: number;
 }
 
-export interface CoopMissionStat {
+export interface StoryDialogueLine {
+  speaker: string;
+  role: string;
+  accentColor: string;
+  line: string;
+}
+
+export interface StoryChapterDef {
+  id: string;
+  number: number;
+  chapterCode: string;
+  worldNumber: number;
+  worldId:
+    | 'sky-islands'
+    | 'neon-city'
+    | 'ancient-temple'
+    | 'frozen-planet'
+    | 'volcanic-lava'
+    | 'space-station'
+    | 'dark-dimension'
+    | 'alien-planet'
+    | 'cybernetic-world'
+    | 'cosmic-legendary';
+  title: string;
+  subtitle: string;
+  summary: string;
+  objectiveText: string;
+  rewardCoins: number;
+  rewardCrystals: number;
+  firstClearBonusCoins: number;
+  introDialogue: StoryDialogueLine[];
+  outroDialogue: StoryDialogueLine[];
+  level: LevelDef;
+}
+
+export interface StoryChapterStat {
   completed: boolean;
-  bestTime: number;
   bestScore: number;
+  bestTime: number;
   stars: number;
   completions: number;
-  revivesTotal: number;
+}
+
+export type OfflineMissionCategory = 'Speedrun' | 'Puzzle' | 'Survival' | 'Extraction';
+
+export interface OfflineMissionDef {
+  id: string;
+  number: number;
+  worldNumber: number;
+  title: string;
+  subtitle: string;
+  category: OfflineMissionCategory;
+  difficulty: 'Training' | 'Standard' | 'Expert';
+  briefing: string;
+  parTime: number;
+  rewardCoins: number;
+  rewardCrystals: number;
+  firstClearBonusCoins: number;
+  level: LevelDef;
+}
+
+export interface OfflineMissionStat {
+  completed: boolean;
+  bestScore: number;
+  bestTime: number;
+  stars: number;
+  completions: number;
 }
 
 export interface SaveData {
+  playerName?: string;
   coins: number;
   crystals: number;
   highestUnlocked: number;
+  highestStoryUnlocked?: number;
+  highestMissionUnlocked?: number;
   levelStats: Record<string, LevelStat>;
   bossStats: Record<string, BossStat>;
-  coopStats?: Record<string, CoopMissionStat>;
+  storyStats?: Record<string, StoryChapterStat>;
+  missionStats?: Record<string, OfflineMissionStat>;
   defeatedBossIds: string[];
   unlockedPowers: PowerId[];
   settings: GameSettings;
@@ -522,20 +600,6 @@ export interface SaveData {
   stats: PlayerLifetimeStats;
   recentCompletedLevels?: RecentCompletedLevel[];
   profilePrefs?: ProfilePreferences;
-}
-
-export interface CoopTeammateHudInfo {
-  name: string;
-  distance: number;
-  onScreen: boolean;
-  /** Normalized 0..1 viewport coordinates for floating / edge indicator. */
-  screenX: number;
-  screenY: number;
-  edgeAngleRad: number;
-  gravity: GravityDir;
-  downed: boolean;
-  atPortal: boolean;
-  shields: number;
 }
 
 export interface HudSnapshot {
@@ -565,16 +629,8 @@ export interface HudSnapshot {
   powers: PowerHudSlot[];
   shieldActive: boolean;
   timeFrozen: boolean;
-  isCoop?: boolean;
-  coopWaitingAtPortal?: boolean;
-  coopDowned?: boolean;
-  coopReviveProgress?: number;
-  coopCanReviveTeammate?: boolean;
-  coopSyncGroupsDone?: number;
-  coopSyncGroupsTotal?: number;
-  coopRevivesCount?: number;
-  coopStatusBanner?: string | null;
-  coopTeammate?: CoopTeammateHudInfo | null;
+  isStory?: boolean;
+  isMission?: boolean;
 }
 
 export interface VictorySummary {
@@ -582,12 +638,12 @@ export interface VictorySummary {
   levelNumber: number;
   levelName: string;
   isBoss?: boolean;
+  isMiniBoss?: boolean;
   isBossArena?: boolean;
-  isCoop?: boolean;
-  coopPartnerName?: string | null;
-  coopRevives?: number;
-  coopSyncGroupsDone?: number;
-  coopFirstClearBonus?: boolean;
+  isStory?: boolean;
+  storyChapterTitle?: string | null;
+  isMission?: boolean;
+  missionCategory?: OfflineMissionCategory | null;
   isMidMilestone?: boolean;
   isCampaignFinale?: boolean;
   legendaryRewardTitle?: string | null;
@@ -627,6 +683,8 @@ export interface FailSummary {
   levelNumber: number;
   levelName: string;
   isBoss?: boolean;
+  isStory?: boolean;
+  isMission?: boolean;
   bossName?: string;
   bossHpRemainingPct?: number;
   crystalsCollected: number;

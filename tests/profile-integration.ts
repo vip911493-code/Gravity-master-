@@ -1,30 +1,36 @@
 import assert from 'node:assert/strict';
-import {
-  extractPublicPlayerProfile,
-  sanitizeAvatarUrl,
-  sanitizeCallsignInput,
-  sanitizeGoogleDisplayName,
-  sanitizePublicStats,
-} from '../src/game/friendsService.ts';
+import { LEVELS } from '../src/game/levels.ts';
 import {
   buildPublicStatsSnapshot,
+  CALLSIGN_MAX_LEN,
+  DEFAULT_PLAYER_NAME,
+  DEFAULT_PROFILE_PREFS,
   DEFAULT_SAVE,
   formatPlayTime,
+  getSavedPlayerName,
   hydrateSaveObject,
-  mergeSaveData,
   recordCompletedLevelEntry,
+  sanitizeCallsignInput,
+  setSavedPlayerName,
 } from '../src/game/storage.ts';
-import { LEVELS } from '../src/game/levels.ts';
 import type { SaveData } from '../src/game/types.ts';
 
-function makeAccountSaveA(): SaveData {
+function makeLocalSaveA(): SaveData {
   const base = structuredClone(DEFAULT_SAVE);
+  base.playerName = 'AetherRunner';
   base.coins = 1850;
   base.crystals = 14;
   base.highestUnlocked = 11;
   base.defeatedBossIds = ['boss-valkyrie'];
   base.bossStats = {
     'boss-valkyrie': { defeated: true, bestScore: 4200, bestTime: 48.2, victories: 1 },
+  };
+  base.storyStats = {
+    'story-01': { completed: true, bestScore: 3100, bestTime: 44.1, stars: 3, completions: 1 },
+  };
+  base.missionStats = {
+    'mission-01': { completed: true, bestScore: 2200, bestTime: 26.5, stars: 3, completions: 1 },
+    'mission-02': { completed: true, bestScore: 2400, bestTime: 48.2, stars: 2, completions: 1 },
   };
   base.stats.totalPlayTimeSec = 1920;
   base.stats.totalCoinsCollected = 90;
@@ -51,127 +57,33 @@ function makeAccountSaveA(): SaveData {
   return hydrateSaveObject(base);
 }
 
-function makeAccountSaveB(): SaveData {
-  const base = structuredClone(DEFAULT_SAVE);
-  base.coins = 640;
-  base.crystals = 7;
-  base.highestUnlocked = 12;
-  base.ownedItemIds.push('solaris');
-  base.equipped.skinId = 'solaris';
-  base.defeatedBossIds = ['boss-hydra'];
-  base.stats.totalPlayTimeSec = 845;
-  const lvl1 = LEVELS[0];
-  const lvl11 = LEVELS[10];
-  base.levelStats[lvl1.id] = {
-    completed: true,
-    bestScore: 2500,
-    bestCrystals: 2,
-    bestTime: 18.1,
-    stars: 3,
-  };
-  base.levelStats[lvl11.id] = {
-    completed: true,
-    bestScore: 1900,
-    bestCrystals: 1,
-    bestTime: 31.4,
-    stars: 2,
-  };
-  base.recentCompletedLevels = [
-    {
-      levelId: lvl11.id,
-      levelNumber: lvl11.number,
-      levelName: lvl11.name,
-      stars: 2,
-      clearTime: 31.4,
-      completedAtMs: 1_700_000_500_000,
-    },
-  ];
-  return hydrateSaveObject(base);
-}
-
 async function runTests() {
-  // 1. Google avatarUrl & displayName sanitization
-  assert.equal(
-    sanitizeAvatarUrl('https://lh3.googleusercontent.com/a/ACg8ocLRealAvatar=s96-c'),
-    'https://lh3.googleusercontent.com/a/ACg8ocLRealAvatar=s96-c',
-  );
-  assert.equal(sanitizeAvatarUrl('javascript:alert(1)'), '');
-  assert.equal(sanitizeAvatarUrl('data:image/png;base64,AAAA'), '');
-  assert.equal(sanitizeAvatarUrl('http://insecure.example.com/pic.png'), '');
-  assert.equal(sanitizeAvatarUrl('https://example.com/' + 'a'.repeat(520)), '');
-  assert.equal(sanitizeAvatarUrl(null), '');
-
-  assert.equal(sanitizeGoogleDisplayName('  Farhad\nAlam  '), 'Farhad Alam');
-  assert.equal(sanitizeGoogleDisplayName(undefined), '');
+  // 1. Callsign sanitization & length cap
   assert.equal(sanitizeCallsignInput('  Aether\tRunner  '), 'Aether Runner');
+  assert.equal(sanitizeCallsignInput(''), '');
+  assert.equal(sanitizeCallsignInput('X'.repeat(40)).length, CALLSIGN_MAX_LEN);
 
-  // 2. Public profile extraction strictly excludes PII (email, password, private tokens)
-  const rawUnsafeFirestoreDoc: Record<string, unknown> = {
-    uid: 'uid_google_1',
-    playerId: 'GRV-7K9P2M',
-    callsign: 'SkyWalker',
-    googleDisplayName: 'Alex Mercer',
-    avatarMode: 'google',
-    avatarUrl: 'https://lh3.googleusercontent.com/a/avatar123=s96-c',
-    avatarPresetId: 'nova-core',
-    equippedSkinId: 'vanguard',
-    email: 'secret.user@gmail.com',
-    passwordHash: 'should_never_leak',
-    privateToken: 'tok_12345',
-    publicStats: {
-      levelsCompleted: 14,
-      highestUnlocked: 15,
-      totalStars: 38,
-      coins: 1200,
-      crystals: 9,
-      bossesDefeated: 1,
-      achievementsUnlocked: 5,
-      totalPlayTimeSec: 1540,
-      recentCompleted: [
-        {
-          levelId: LEVELS[13].id,
-          levelNumber: LEVELS[13].number,
-          levelName: LEVELS[13].name,
-          stars: 3,
-          clearTime: 24.8,
-          completedAtMs: 1_700_000_123_000,
-        },
-      ],
-    },
-  };
+  let customSave = setSavedPlayerName(structuredClone(DEFAULT_SAVE), 'NovaPilot');
+  assert.equal(getSavedPlayerName(customSave), 'NovaPilot');
+  assert.equal(customSave.profilePrefs?.nicknameCustomized, true);
 
-  const publicProfile = extractPublicPlayerProfile('uid_google_1', rawUnsafeFirestoreDoc);
-  const serialized = JSON.stringify(publicProfile);
-  assert.equal('email' in publicProfile, false);
-  assert.equal('passwordHash' in publicProfile, false);
-  assert.equal('privateToken' in publicProfile, false);
-  assert.ok(!serialized.includes('secret.user@gmail.com'));
-  assert.ok(!serialized.includes('should_never_leak'));
-  assert.equal(publicProfile.googleDisplayName, 'Alex Mercer');
-  assert.equal(publicProfile.avatarUrl, 'https://lh3.googleusercontent.com/a/avatar123=s96-c');
-  assert.equal(publicProfile.publicStats?.levelsCompleted, 14);
-  assert.equal(publicProfile.publicStats?.recentCompleted.length, 1);
+  customSave = setSavedPlayerName(customSave, '   ');
+  assert.equal(getSavedPlayerName(customSave), DEFAULT_PLAYER_NAME);
 
-  // 3. Public stats validation & clamping
-  const clamped = sanitizePublicStats({
-    levelsCompleted: 999,
-    highestUnlocked: 0,
-    totalStars: -5,
+  // 2. Legacy 'google' avatarMode migration to clean offline 'suit' mode
+  const legacyHydrated = hydrateSaveObject({
     coins: 500,
-    crystals: 3,
-    bossesDefeated: 25,
-    achievementsUnlocked: 4,
-    totalPlayTimeSec: 3665,
-    recentCompleted: [],
+    profilePrefs: {
+      avatarMode: 'google' as unknown as 'suit',
+      avatarPresetId: 'nova-core',
+      nicknameCustomized: true,
+    },
   });
-  assert.ok(clamped);
-  assert.equal(clamped.levelsCompleted, 100);
-  assert.equal(clamped.highestUnlocked, 1);
-  assert.equal(clamped.totalStars, 0);
-  assert.equal(clamped.bossesDefeated, 10);
+  assert.equal(legacyHydrated.profilePrefs?.avatarMode, DEFAULT_PROFILE_PREFS.avatarMode);
+  assert.equal(legacyHydrated.profilePrefs?.avatarPresetId, 'nova-core');
 
-  // 4. Recent completed level deduplication & cap (8 local / 6 public)
-  const saveA = makeAccountSaveA();
+  // 3. Recent completed level deduplication & cap (8 local / 6 snapshot)
+  const saveA = makeLocalSaveA();
   const recentA = saveA.recentCompletedLevels ?? [];
   assert.equal(recentA.length, 8);
   assert.equal(recentA[0].levelNumber, 10);
@@ -188,35 +100,13 @@ async function runTests() {
   const snapshotA = buildPublicStatsSnapshot(saveA);
   assert.equal(snapshotA.levelsCompleted, 10);
   assert.equal(snapshotA.highestUnlocked, 11);
+  assert.equal(snapshotA.storyChaptersCleared, 1);
+  assert.equal(snapshotA.missionsCompleted, 2);
   assert.equal(snapshotA.bossesDefeated, 1);
   assert.equal(snapshotA.recentCompleted.length, 6);
   assert.equal(snapshotA.totalPlayTimeSec, 1920);
 
-  // 5. Two-account separation & cross-device merge idempotency
-  const freshDevice = structuredClone(DEFAULT_SAVE);
-  const restoredA = mergeSaveData(freshDevice, saveA);
-  assert.equal(restoredA.coins, 1850);
-  assert.equal(restoredA.crystals, 14);
-  assert.equal(restoredA.highestUnlocked, 11);
-  assert.ok(restoredA.defeatedBossIds.includes('boss-valkyrie'));
-  assert.equal(restoredA.stats.totalPlayTimeSec, 1920);
-
-  // Repeated merge does NOT double currencies or stats
-  const restoredAgain = mergeSaveData(restoredA, saveA);
-  assert.equal(restoredAgain.coins, 1850);
-  assert.equal(restoredAgain.crystals, 14);
-  assert.equal(restoredAgain.stats.totalPlayTimeSec, 1920);
-
-  // Separate Account B remains isolated unless explicitly merged with itself
-  const saveB = makeAccountSaveB();
-  const restoredB = mergeSaveData(structuredClone(DEFAULT_SAVE), saveB);
-  assert.equal(restoredB.coins, 640);
-  assert.ok(restoredB.ownedItemIds.includes('solaris'));
-  assert.equal(restoredB.equipped.skinId, 'solaris');
-  assert.equal(restoredB.levelStats[LEVELS[9].id], undefined);
-  assert.equal(restoredB.levelStats[LEVELS[10].id]?.completed, true);
-
-  // 6. Play time formatting
+  // 4. Play time formatting
   assert.equal(formatPlayTime(42), '42s');
   assert.equal(formatPlayTime(125), '2m 5s');
   assert.equal(formatPlayTime(3725), '1h 2m');

@@ -1,75 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { AuthLoginModal } from './components/AuthLoginModal';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BossHudOverlay } from './components/BossHudOverlay';
 import { BossSelectModal } from './components/BossSelectModal';
 import { FailedModal } from './components/FailedModal';
-import { FriendsModal, FriendsTab } from './components/FriendsModal';
-import { GameHud, HudMultiplayerInfo } from './components/GameHud';
-import { InviteBanner } from './components/InviteBanner';
+import { GameHud } from './components/GameHud';
 import {
   LevelSelectInitialView,
   LevelSelectModal,
 } from './components/LevelSelectModal';
 import { MainMenu } from './components/MainMenu';
 import { MobileControls } from './components/MobileControls';
-import { MultiplayerModal } from './components/MultiplayerModal';
+import { OfflineMissionsModal } from './components/OfflineMissionsModal';
 import { PauseModal } from './components/PauseModal';
-import {
-  InspectProfileTarget,
-  PlayerProfileModal,
-} from './components/PlayerProfileModal';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { PowerBar } from './components/PowerBar';
 import { RewardsModal } from './components/RewardsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
+import { StoryModeModal } from './components/StoryModeModal';
 import { VictoryModal } from './components/VictoryModal';
 import { MusicTrack, soundEngine } from './game/audio';
-import {
-  auth,
-  ensureAuthPersistence,
-  GoogleSignInResult,
-  hasPendingGoogleRedirect,
-  resolveGoogleRedirectResult,
-  signInWithGoogle,
-  signOutFirebase,
-} from './game/firebase';
-import {
-  acceptFriendRequest,
-  ensurePlayerProfile,
-  FriendRequestRecord,
-  FriendshipRecord,
-  GameInviteRecord,
-  loadPrivateProgressFromCloud,
-  PlayerDirectoryEntry,
-  PlayerProfile,
-  RecentPlayerRecord,
-  recordRecentTeammate,
-  rejectOrCancelFriendRequest,
-  removeFriendship,
-  respondToGameInvitation,
-  sanitizeCallsignInput,
-  sendFriendRequest,
-  sendGameInvitation,
-  subscribeToSocialGraph,
-  syncPrivateProgressToCloud,
-  syncProfileMetadata,
-} from './game/friendsService';
-import {
-  getSavedPlayerName,
-  multiplayerClient,
-  MultiplayerSnapshot,
-  setSavedPlayerName,
-} from './game/multiplayerClient';
-import {
-  CoopRoomStateSync,
-  MultiplayerGameEvent,
-  MultiplayerRoom,
-  RemotePlayerSyncState,
-  RoomMode,
-} from './game/multiplayerTypes';
 import { BOSS_DEFS, getBossLevelById, isBossUnlocked } from './game/bosses';
-import { getCoopMissionByNumber } from './game/coopMissions';
 import {
   canClaimDailyToday,
   claimAchievementReward,
@@ -93,21 +43,36 @@ import {
 } from './game/fullscreen';
 import { GravitySceneEngine } from './game/GravitySceneEngine';
 import { LEVELS } from './game/levels';
-import { installRotatedTouchScroll } from './game/rotatedTouchScroll';
-import { getWorldForLevel } from './game/worlds';
 import {
-  buildPublicStatsSnapshot,
+  getMissionsCompletedCount,
+  getOfflineMissionById,
+  getOfflineMissionByNumber,
+  isMissionUnlocked,
+  OFFLINE_MISSIONS,
+} from './game/offlineMissions';
+import { installRotatedTouchScroll } from './game/rotatedTouchScroll';
+import {
+  computeHighestMissionUnlocked,
+  computeHighestStoryUnlocked,
   computeHighestUnlocked,
-  DEFAULT_PROFILE_PREFS,
   DEFAULT_SAVE,
+  flushSaveData,
   getCompletedCount,
   getLevelStat,
+  getSavedPlayerName,
   getTotalStars,
   loadSaveData,
-  mergeSaveData,
   recordCompletedLevelEntry,
+  setSavedPlayerName,
   writeSaveData,
 } from './game/storage';
+import {
+  getStoryChapterById,
+  getStoryChapterByNumber,
+  getStoryClearedCount,
+  isStoryChapterUnlocked,
+  STORY_CHAPTERS,
+} from './game/storyMode';
 import {
   AchievementDef,
   AvatarPresetId,
@@ -118,13 +83,16 @@ import {
   GameSettings,
   GravityDir,
   HudSnapshot,
+  OfflineMissionDef,
   PowerId,
   ProfileAvatarMode,
   SaveData,
   ShopCategory,
   ShopItem,
+  StoryChapterDef,
   VictorySummary,
 } from './game/types';
+import { getWorldForLevel } from './game/worlds';
 
 const INITIAL_HUD: HudSnapshot = {
   levelId: LEVELS[0].id,
@@ -177,6 +145,15 @@ export default function App() {
   const [activeBossId, setActiveBossId] = useState<BossId | null>(null);
   const activeBossIdRef = useRef<BossId | null>(null);
   activeBossIdRef.current = activeBossId;
+
+  const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
+  const activeStoryIdRef = useRef<string | null>(null);
+  activeStoryIdRef.current = activeStoryId;
+
+  const [activeMissionId, setActiveMissionId] = useState<string | null>(null);
+  const activeMissionIdRef = useRef<string | null>(null);
+  activeMissionIdRef.current = activeMissionId;
+
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [victorySummary, setVictorySummary] = useState<VictorySummary | null>(null);
   const [failSummary, setFailSummary] = useState<FailSummary | null>(null);
@@ -184,51 +161,14 @@ export default function App() {
   const [levelsInitialView, setLevelsInitialView] =
     useState<LevelSelectInitialView>('sectors');
   const [showBosses, setShowBosses] = useState(false);
+  const [showStory, setShowStory] = useState(false);
+  const [showMissions, setShowMissions] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [shopInitialCategory, setShopInitialCategory] = useState<ShopCategory>('skins');
   const [showRewards, setShowRewards] = useState(false);
   const [rewardsInitialTab, setRewardsInitialTab] = useState<'daily' | 'achievements'>('daily');
   const [showSettings, setShowSettings] = useState(false);
-  const [showMultiplayer, setShowMultiplayer] = useState(false);
-  const [multiplayerModalMode, setMultiplayerModalMode] = useState<RoomMode>('versus');
-  const [showFriends, setShowFriends] = useState(false);
-  const [friendsInitialTab, setFriendsInitialTab] = useState<FriendsTab>('friends');
   const [showProfile, setShowProfile] = useState(false);
-  const [showAuthModal, setShowAuthModal] = useState(() => hasPendingGoogleRedirect());
-  const [authError, setAuthError] = useState<string | null>(null);
-  const autoLoginPromptCheckedRef = useRef(false);
-  const [inspectProfileTarget, setInspectProfileTarget] =
-    useState<InspectProfileTarget | null>(null);
-  const [profileOpenedFromFriends, setProfileOpenedFromFriends] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
-  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
-  const [playerProfile, setPlayerProfile] = useState<PlayerProfile | null>(null);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const cloudHydratedUidRef = useRef<string | null>(null);
-  const lastSyncedDigestRef = useRef<string>('');
-  const [friends, setFriends] = useState<FriendshipRecord[]>([]);
-  const [incomingRequests, setIncomingRequests] = useState<FriendRequestRecord[]>([]);
-  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestRecord[]>([]);
-  const [incomingInvites, setIncomingInvites] = useState<GameInviteRecord[]>([]);
-  const [outgoingInvites, setOutgoingInvites] = useState<GameInviteRecord[]>([]);
-  const [recentPlayers, setRecentPlayers] = useState<RecentPlayerRecord[]>([]);
-  const [inviteBannerBusy, setInviteBannerBusy] = useState(false);
-  const recordedPeersRef = useRef<Set<string>>(new Set());
-  const [mpSnapshot, setMpSnapshot] = useState<MultiplayerSnapshot>(() =>
-    multiplayerClient.getSnapshot(),
-  );
-  const [playerName, setPlayerName] = useState<string>(() => getSavedPlayerName());
-  const playerNameRef = useRef(playerName);
-  playerNameRef.current = playerName;
-  const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
-  const [isMultiplayerSession, setIsMultiplayerSession] = useState(false);
-  const isMultiplayerSessionRef = useRef(false);
-  isMultiplayerSessionRef.current = isMultiplayerSession;
-  const [isCoopSession, setIsCoopSession] = useState(false);
-  const isCoopSessionRef = useRef(false);
-  isCoopSessionRef.current = isCoopSession;
-  const [activeCoopMissionNumber, setActiveCoopMissionNumber] = useState<number | null>(null);
-  const [reconnectNowMs, setReconnectNowMs] = useState(() => Date.now());
   const [contextLost, setContextLost] = useState(false);
   const [transitionVeil, setTransitionVeil] = useState<{
     title: string;
@@ -241,6 +181,8 @@ export default function App() {
   const autoPausedByPortraitRef = useRef(false);
   const victoryAwardedRef = useRef(false);
   const portraitBlocked = viewport.isPortraitBlocked && saveData.settings.preferLandscape;
+
+  const playerName = getSavedPlayerName(saveData);
 
   const triggerTransitionVeil = useCallback(
     (
@@ -276,6 +218,20 @@ export default function App() {
       if (transitionTimerRef.current !== null) {
         clearTimeout(transitionTimerRef.current);
       }
+    };
+  }, []);
+
+  // Automatically flush local save to device storage on close/background/hide (airplane mode safe)
+  useEffect(() => {
+    const persistNow = () => {
+      flushSaveData(saveDataRef.current);
+    };
+    window.addEventListener('pagehide', persistNow);
+    window.addEventListener('beforeunload', persistNow);
+    return () => {
+      persistNow();
+      window.removeEventListener('pagehide', persistNow);
+      window.removeEventListener('beforeunload', persistNow);
     };
   }, []);
 
@@ -320,8 +276,18 @@ export default function App() {
 
     const prev = saveDataRef.current;
     const isBossArena = Boolean(summary.isBoss && activeBossIdRef.current);
-    const isCampaignFinale = !isBossArena && summary.levelNumber >= LEVELS.length;
-    const isMidMilestone = !isBossArena && summary.levelNumber === 50;
+    const storyChapter =
+      summary.isStory || activeStoryIdRef.current
+        ? getStoryChapterById(activeStoryIdRef.current ?? summary.levelId)
+        : undefined;
+    const offlineMission =
+      summary.isMission || activeMissionIdRef.current
+        ? getOfflineMissionById(activeMissionIdRef.current ?? summary.levelId)
+        : undefined;
+
+    const isCampaignSector = !isBossArena && !storyChapter && !offlineMission;
+    const isCampaignFinale = isCampaignSector && summary.levelNumber >= LEVELS.length;
+    const isMidMilestone = isCampaignSector && summary.levelNumber === 50;
 
     const newCoinIds = summary.collectedCoinIds.filter(
       (id) => !prev.claimedCoinIds.includes(id),
@@ -346,50 +312,110 @@ export default function App() {
 
     let nextLevelStats = prev.levelStats;
     let nextHighestUnlocked = prev.highestUnlocked;
+    let nextStoryStats = prev.storyStats ?? {};
+    let nextHighestStoryUnlocked = prev.highestStoryUnlocked ?? 1;
+    let nextMissionStats = prev.missionStats ?? {};
+    let nextHighestMissionUnlocked = prev.highestMissionUnlocked ?? 3;
     let nextClaimedClearBonuses = prev.claimedClearBonuses;
     let nextClaimedStarRewards = prev.claimedStarRewards;
     let nextBossStats = prev.bossStats;
     let nextDefeatedBossIds = prev.defeatedBossIds;
-    let nextCoopStats = prev.coopStats ?? {};
 
     let bossRewardTitle: string | null = null;
-    let coopFirstClearBonus = false;
-    if (summary.isCoop) {
-      const prevCoop = nextCoopStats[summary.levelId];
-      isNewBest = summary.totalScore > (prevCoop?.bestScore ?? 0);
-      const alreadyCleared =
-        Boolean(prevCoop?.completed) || prev.claimedClearBonuses.includes(summary.levelId);
-      coopFirstClearBonus = !alreadyCleared;
-      firstClearBonusCoins = alreadyCleared ? 0 : 120 + summary.levelNumber * 12;
+    let storyChapterTitle: string | null = storyChapter?.title ?? null;
+    let missionCategory = offlineMission?.category ?? null;
 
-      const prevRewardedStars = prev.claimedStarRewards[summary.levelId] ?? 0;
+    if (storyChapter) {
+      const prevStory = nextStoryStats[storyChapter.id];
+      isNewBest = summary.totalScore > (prevStory?.bestScore ?? 0);
+      const alreadyCleared =
+        Boolean(prevStory?.completed) || prev.claimedClearBonuses.includes(storyChapter.id);
+
+      firstClearBonusCoins = alreadyCleared ? 0 : storyChapter.firstClearBonusCoins;
+      const prevRewardedStars = prev.claimedStarRewards[storyChapter.id] ?? 0;
       const deltaStars = Math.max(0, summary.stars - prevRewardedStars);
       completionCoinsEarned =
-        deltaStars * 30 + newCrystalIds.length * 20 + (alreadyCleared ? 40 : 60);
-      crystalsEarned += alreadyCleared ? 1 : 3;
+        deltaStars * 30 +
+        (alreadyCleared ? Math.round(storyChapter.rewardCoins * 0.35) : storyChapter.rewardCoins);
+      crystalsEarned += alreadyCleared
+        ? Math.max(1, Math.floor(storyChapter.rewardCrystals / 3))
+        : storyChapter.rewardCrystals;
       duplicateRewardsPrevented = duplicateRewardsPrevented || alreadyCleared;
 
-      nextCoopStats = {
-        ...nextCoopStats,
-        [summary.levelId]: {
+      if (!alreadyCleared && storyChapter.number === STORY_CHAPTERS.length) {
+        milestoneRewardText =
+          'Story Saga Completed! Orbit Stabilized across all 10 Gravity Realms!';
+      }
+
+      nextStoryStats = {
+        ...nextStoryStats,
+        [storyChapter.id]: {
           completed: true,
-          bestScore: Math.max(prevCoop?.bestScore ?? 0, summary.totalScore),
+          bestScore: Math.max(prevStory?.bestScore ?? 0, summary.totalScore),
           bestTime:
-            prevCoop?.bestTime && prevCoop.bestTime > 0
-              ? Math.min(prevCoop.bestTime, summary.elapsedTime)
+            prevStory?.bestTime && prevStory.bestTime > 0
+              ? Math.min(prevStory.bestTime, summary.elapsedTime)
               : summary.elapsedTime,
-          stars: Math.max(prevCoop?.stars ?? 0, summary.stars),
-          completions: (prevCoop?.completions ?? 0) + 1,
-          revivesTotal: (prevCoop?.revivesTotal ?? 0) + (summary.coopRevives ?? 0),
+          stars: Math.max(prevStory?.stars ?? 0, summary.stars),
+          completions: (prevStory?.completions ?? 0) + 1,
         },
       };
+      nextHighestStoryUnlocked = computeHighestStoryUnlocked(
+        nextStoryStats,
+        Math.max(nextHighestStoryUnlocked, storyChapter.number + 1),
+      );
       nextClaimedClearBonuses = alreadyCleared
         ? prev.claimedClearBonuses
-        : [...prev.claimedClearBonuses, summary.levelId];
+        : [...prev.claimedClearBonuses, storyChapter.id];
       nextClaimedStarRewards = {
         ...prev.claimedStarRewards,
-        [summary.levelId]: Math.max(prevRewardedStars, summary.stars),
+        [storyChapter.id]: Math.max(prevRewardedStars, summary.stars),
       };
+      storyChapterTitle = storyChapter.title;
+    } else if (offlineMission) {
+      const prevMission = nextMissionStats[offlineMission.id];
+      isNewBest = summary.totalScore > (prevMission?.bestScore ?? 0);
+      const alreadyCleared =
+        Boolean(prevMission?.completed) || prev.claimedClearBonuses.includes(offlineMission.id);
+
+      firstClearBonusCoins = alreadyCleared ? 0 : offlineMission.firstClearBonusCoins;
+      const prevRewardedStars = prev.claimedStarRewards[offlineMission.id] ?? 0;
+      const deltaStars = Math.max(0, summary.stars - prevRewardedStars);
+      completionCoinsEarned =
+        deltaStars * 25 +
+        (alreadyCleared
+          ? Math.round(offlineMission.rewardCoins * 0.35)
+          : offlineMission.rewardCoins);
+      crystalsEarned += alreadyCleared
+        ? Math.max(1, Math.floor(offlineMission.rewardCrystals / 3))
+        : offlineMission.rewardCrystals;
+      duplicateRewardsPrevented = duplicateRewardsPrevented || alreadyCleared;
+
+      nextMissionStats = {
+        ...nextMissionStats,
+        [offlineMission.id]: {
+          completed: true,
+          bestScore: Math.max(prevMission?.bestScore ?? 0, summary.totalScore),
+          bestTime:
+            prevMission?.bestTime && prevMission.bestTime > 0
+              ? Math.min(prevMission.bestTime, summary.elapsedTime)
+              : summary.elapsedTime,
+          stars: Math.max(prevMission?.stars ?? 0, summary.stars),
+          completions: (prevMission?.completions ?? 0) + 1,
+        },
+      };
+      nextHighestMissionUnlocked = computeHighestMissionUnlocked(
+        nextMissionStats,
+        Math.max(nextHighestMissionUnlocked, offlineMission.number + 1),
+      );
+      nextClaimedClearBonuses = alreadyCleared
+        ? prev.claimedClearBonuses
+        : [...prev.claimedClearBonuses, offlineMission.id];
+      nextClaimedStarRewards = {
+        ...prev.claimedStarRewards,
+        [offlineMission.id]: Math.max(prevRewardedStars, summary.stars),
+      };
+      missionCategory = offlineMission.category;
     } else if (isBossArena && summary.bossId) {
       const bossDef = BOSS_DEFS.find((b) => b.id === summary.bossId);
       const prevBossStat = prev.bossStats[summary.bossId];
@@ -438,7 +464,27 @@ export default function App() {
         deltaStars * 25 + newCrystalIds.length * 20 + (alreadyCleared ? 15 : 25);
 
       if (!alreadyCleared) {
-        if (summary.levelNumber === 50) {
+        if (summary.levelNumber === 10) {
+          completionCoinsEarned += 150;
+          crystalsEarned += 3;
+          milestoneRewardText =
+            'World 01 Boss Defeated — Futuristic Neon City Unlocked (+150 Coins, +3 Crystals)';
+        } else if (summary.levelNumber === 20) {
+          completionCoinsEarned += 220;
+          crystalsEarned += 4;
+          milestoneRewardText =
+            'World 02 Boss Shattered — Ancient Gravity Temple Unlocked (+220 Coins, +4 Crystals)';
+        } else if (summary.levelNumber === 30) {
+          completionCoinsEarned += 300;
+          crystalsEarned += 5;
+          milestoneRewardText =
+            'World 03 Boss Toppled — Frozen Crystal Planet Unlocked (+300 Coins, +5 Crystals)';
+        } else if (summary.levelNumber === 40) {
+          completionCoinsEarned += 380;
+          crystalsEarned += 7;
+          milestoneRewardText =
+            'World 04 Boss Cleared — Volcanic Lava World Unlocked (+380 Coins, +7 Crystals)';
+        } else if (summary.levelNumber === 50) {
           completionCoinsEarned += 500;
           crystalsEarned += 10;
           milestoneRewardText =
@@ -447,22 +493,22 @@ export default function App() {
           completionCoinsEarned += 250;
           crystalsEarned += 5;
           milestoneRewardText =
-            'Advanced Gravity Worlds Mastered (+250 Bonus Coins, +5 Crystals)';
+            'World 06 Dreadnought Destroyed — Dark Dimension Unlocked (+250 Bonus Coins, +5 Crystals)';
         } else if (summary.levelNumber === 70) {
           completionCoinsEarned += 350;
           crystalsEarned += 7;
           milestoneRewardText =
-            'Time Challenge Worlds Conquered (+350 Bonus Coins, +7 Crystals)';
+            'World 07 Singularity Conquered — Alien Hive World Unlocked (+350 Bonus Coins, +7 Crystals)';
         } else if (summary.levelNumber === 80) {
           completionCoinsEarned += 450;
           crystalsEarned += 9;
           milestoneRewardText =
-            'Dark Dimension Worlds Cleared (+450 Bonus Coins, +9 Crystals)';
+            'World 08 Xeno Queen Defeated — Cybernetic World Unlocked (+450 Bonus Coins, +9 Crystals)';
         } else if (summary.levelNumber === 90) {
           completionCoinsEarned += 600;
           crystalsEarned += 12;
           milestoneRewardText =
-            'Extreme Challenge Overlord Vanquished — Legendary Worlds Unlocked (+600 Coins, +12 Crystals)';
+            'World 09 Nexus Architect Vanquished — Cosmic Legendary Dimension Unlocked (+600 Coins, +12 Crystals)';
         } else if (summary.levelNumber === 95) {
           completionCoinsEarned += 500;
           crystalsEarned += 10;
@@ -473,6 +519,12 @@ export default function App() {
           crystalsEarned += 15;
           milestoneRewardText =
             'Chronos Emperor Shattered — Sector 100 Final Gate Unsealed (+750 Coins, +15 Crystals)';
+        } else if (summary.isMiniBoss) {
+          const miniBonus = 80 + summary.levelNumber * 2;
+          const miniCry = Math.max(2, Math.round(summary.levelNumber / 20) + 1);
+          completionCoinsEarned += miniBonus;
+          crystalsEarned += miniCry;
+          milestoneRewardText = `Sector ${String(summary.levelNumber).padStart(2, '0')} Mini-Boss Vanquished (+${miniBonus} Bonus Coins, +${miniCry} Crystals)`;
         }
       }
 
@@ -529,7 +581,8 @@ export default function App() {
       stars: summary.stars,
       clearTime: summary.elapsedTime,
       ...(isBossArena ? { isBoss: true } : {}),
-      ...(summary.isCoop ? { isCoop: true } : {}),
+      ...(storyChapter ? { isStory: true } : {}),
+      ...(offlineMission ? { isMission: true } : {}),
       completedAtMs: Date.now(),
     });
 
@@ -538,9 +591,12 @@ export default function App() {
       coins: prev.coins + coinsEarned,
       crystals: prev.crystals + crystalsEarned,
       highestUnlocked: nextHighestUnlocked,
+      highestStoryUnlocked: nextHighestStoryUnlocked,
+      highestMissionUnlocked: nextHighestMissionUnlocked,
       levelStats: nextLevelStats,
       bossStats: nextBossStats,
-      coopStats: nextCoopStats,
+      storyStats: nextStoryStats,
+      missionStats: nextMissionStats,
       defeatedBossIds: nextDefeatedBossIds,
       claimedClearBonuses: nextClaimedClearBonuses,
       claimedStarRewards: nextClaimedStarRewards,
@@ -591,9 +647,12 @@ export default function App() {
     setVictorySummary({
       ...summary,
       isBossArena,
+      isStory: Boolean(storyChapter),
+      storyChapterTitle,
+      isMission: Boolean(offlineMission),
+      missionCategory,
       isMidMilestone,
       isCampaignFinale,
-      coopFirstClearBonus,
       bossRewardTitle,
       legendaryRewardTitle,
       milestoneRewardText,
@@ -631,6 +690,17 @@ export default function App() {
     setPhase('failed');
   }, []);
 
+  const closeAllModals = useCallback(() => {
+    setShowLevels(false);
+    setShowBosses(false);
+    setShowStory(false);
+    setShowMissions(false);
+    setShowShop(false);
+    setShowRewards(false);
+    setShowSettings(false);
+    setShowProfile(false);
+  }, []);
+
   const launchLevel = useCallback(
     (levelIndex: number) => {
       const safeIdx = Math.max(0, Math.min(LEVELS.length - 1, levelIndex));
@@ -647,24 +717,16 @@ export default function App() {
       victoryAwardedRef.current = false;
       autoPausedByPortraitRef.current = false;
       activeBossIdRef.current = null;
-      setIsMultiplayerSession(false);
-      setIsCoopSession(false);
-      setActiveCoopMissionNumber(null);
-      engineRef.current?.setMultiplayerActive(false);
-      engineRef.current?.setCoopMode(false, 0, null);
+      activeStoryIdRef.current = null;
+      activeMissionIdRef.current = null;
       setActiveBossId(null);
+      setActiveStoryId(null);
+      setActiveMissionId(null);
       setActiveLevelIndex(safeIdx);
       setVictorySummary(null);
       setFailSummary(null);
-      setShowLevels(false);
-      setShowBosses(false);
-      setShowShop(false);
-      setShowRewards(false);
-      setShowSettings(false);
-      setShowMultiplayer(false);
-      setShowFriends(false);
-      setShowProfile(false);
-      setShowAuthModal(false);
+      closeAllModals();
+
       const world = getWorldForLevel(level.number, level.id);
       const isNewWorld = lastLaunchedWorldIdRef.current !== world.id;
       lastLaunchedWorldIdRef.current = world.id;
@@ -679,22 +741,16 @@ export default function App() {
       engineRef.current?.setPhase('playing');
       setPhase('playing');
     },
-    [saveData.settings.autoFullscreen, saveData.settings.preferLandscape, triggerTransitionVeil],
+    [
+      saveData.settings.autoFullscreen,
+      saveData.settings.preferLandscape,
+      triggerTransitionVeil,
+      closeAllModals,
+    ],
   );
 
-  const launchMultiplayerLevel = useCallback(
-    (
-      levelNumber: number,
-      mode: RoomMode = 'versus',
-      room?: MultiplayerRoom | null,
-      coopState?: CoopRoomStateSync | null,
-      elapsedOffset = 0,
-    ) => {
-      const isCoop = mode === 'coop';
-      const coopMission = isCoop ? getCoopMissionByNumber(levelNumber) : null;
-      const idx = LEVELS.findIndex((l) => l.number === levelNumber);
-      const safeIdx = idx >= 0 ? idx : 0;
-      const level = coopMission ?? LEVELS[safeIdx] ?? LEVELS[0];
+  const launchStoryChapter = useCallback(
+    (chapter: StoryChapterDef) => {
       soundEngine.unlock();
       soundEngine.playUiClick();
 
@@ -707,61 +763,78 @@ export default function App() {
       victoryAwardedRef.current = false;
       autoPausedByPortraitRef.current = false;
       activeBossIdRef.current = null;
+      activeStoryIdRef.current = chapter.id;
+      activeMissionIdRef.current = null;
       setActiveBossId(null);
-      if (isCoop) {
-        setActiveCoopMissionNumber(level.number);
-      } else {
-        setActiveCoopMissionNumber(null);
-        setActiveLevelIndex(safeIdx);
-      }
+      setActiveStoryId(chapter.id);
+      setActiveMissionId(null);
       setVictorySummary(null);
       setFailSummary(null);
-      setShowLevels(false);
-      setShowBosses(false);
-      setShowShop(false);
-      setShowRewards(false);
-      setShowSettings(false);
-      setShowMultiplayer(false);
-      setShowFriends(false);
-      setShowAuthModal(false);
-      setIsMultiplayerSession(true);
-      setIsCoopSession(isCoop);
+      closeAllModals();
 
-      const snap = multiplayerClient.getSnapshot();
-      const activeRoom = room ?? snap.room;
-      const localClientId = snap.clientId;
-      const spawnIdx: 0 | 1 =
-        isCoop &&
-        activeRoom &&
-        localClientId &&
-        activeRoom.members.findIndex((m) => m.clientId === localClientId) === 1
-          ? 1
-          : 0;
-
-      const world = getWorldForLevel(level.number, level.id);
+      const world = getWorldForLevel(chapter.worldNumber, chapter.id);
       lastLaunchedWorldIdRef.current = world.id;
-      engineRef.current?.setMultiplayerActive(true);
-      engineRef.current?.setCoopMode(isCoop, spawnIdx, localClientId);
-      engineRef.current?.loadLevel(level, false);
-      if (isCoop && coopState) {
-        engineRef.current?.applyCoopStateSync(coopState);
-      }
-      if (elapsedOffset > 0) {
-        engineRef.current?.restoreElapsedTime(elapsedOffset);
-      }
+      engineRef.current?.loadLevel(chapter.level, false);
       triggerTransitionVeil({
-        title: isCoop
-          ? `CO-OP MISSION ${String(level.number).padStart(2, '0')} · ${level.name.toUpperCase()}`
-          : `ONLINE MATCH · SECTOR ${String(level.number).padStart(2, '0')}`,
+        title: `${chapter.chapterCode} · ${chapter.title.toUpperCase()}`,
         worldTitle: `WORLD ${String(world.number).padStart(2, '0')} · ${world.name.toUpperCase()}`,
-        worldSubtitle: isCoop ? level.subtitle : level.name,
+        worldSubtitle: chapter.subtitle,
         uiTextClass: world.uiTextClass,
-        durationMs: 650,
+        durationMs: 700,
       });
       engineRef.current?.setPhase('playing');
       setPhase('playing');
     },
-    [saveData.settings.autoFullscreen, saveData.settings.preferLandscape, triggerTransitionVeil],
+    [
+      saveData.settings.autoFullscreen,
+      saveData.settings.preferLandscape,
+      triggerTransitionVeil,
+      closeAllModals,
+    ],
+  );
+
+  const launchOfflineMission = useCallback(
+    (mission: OfflineMissionDef) => {
+      soundEngine.unlock();
+      soundEngine.playUiClick();
+
+      if (saveData.settings.autoFullscreen) {
+        void enterGameMode(saveData.settings.preferLandscape);
+      } else {
+        void requestScreenWakeLock();
+      }
+
+      victoryAwardedRef.current = false;
+      autoPausedByPortraitRef.current = false;
+      activeBossIdRef.current = null;
+      activeStoryIdRef.current = null;
+      activeMissionIdRef.current = mission.id;
+      setActiveBossId(null);
+      setActiveStoryId(null);
+      setActiveMissionId(mission.id);
+      setVictorySummary(null);
+      setFailSummary(null);
+      closeAllModals();
+
+      const world = getWorldForLevel(mission.worldNumber, mission.id);
+      lastLaunchedWorldIdRef.current = world.id;
+      engineRef.current?.loadLevel(mission.level, false);
+      triggerTransitionVeil({
+        title: `MISSION ${String(mission.number).padStart(2, '0')} · ${mission.title.toUpperCase()}`,
+        worldTitle: `WORLD ${String(world.number).padStart(2, '0')} · ${world.name.toUpperCase()}`,
+        worldSubtitle: `${mission.category} · ${mission.difficulty}`,
+        uiTextClass: world.uiTextClass,
+        durationMs: 620,
+      });
+      engineRef.current?.setPhase('playing');
+      setPhase('playing');
+    },
+    [
+      saveData.settings.autoFullscreen,
+      saveData.settings.preferLandscape,
+      triggerTransitionVeil,
+      closeAllModals,
+    ],
   );
 
   const launchBossLevel = useCallback(
@@ -779,23 +852,16 @@ export default function App() {
 
       victoryAwardedRef.current = false;
       autoPausedByPortraitRef.current = false;
-      setIsMultiplayerSession(false);
-      setIsCoopSession(false);
-      setActiveCoopMissionNumber(null);
-      engineRef.current?.setMultiplayerActive(false);
-      engineRef.current?.setCoopMode(false, 0, null);
       activeBossIdRef.current = bossId;
+      activeStoryIdRef.current = null;
+      activeMissionIdRef.current = null;
       setActiveBossId(bossId);
+      setActiveStoryId(null);
+      setActiveMissionId(null);
       setVictorySummary(null);
       setFailSummary(null);
-      setShowLevels(false);
-      setShowBosses(false);
-      setShowShop(false);
-      setShowRewards(false);
-      setShowSettings(false);
-      setShowMultiplayer(false);
-      setShowFriends(false);
-      setShowAuthModal(false);
+      closeAllModals();
+
       const world = getWorldForLevel(level.number, level.id);
       lastLaunchedWorldIdRef.current = world.id;
       engineRef.current?.loadLevel(level, false);
@@ -809,16 +875,17 @@ export default function App() {
       engineRef.current?.setPhase('playing');
       setPhase('playing');
     },
-    [saveData.settings.autoFullscreen, saveData.settings.preferLandscape, triggerTransitionVeil],
+    [
+      saveData.settings.autoFullscreen,
+      saveData.settings.preferLandscape,
+      triggerTransitionVeil,
+      closeAllModals,
+    ],
   );
 
   const handleRestart = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    if (isCoopSessionRef.current) {
-      multiplayerClient.restartCoopMission();
-      return;
-    }
     if (saveData.settings.autoFullscreen) {
       void enterGameMode(saveData.settings.preferLandscape);
     }
@@ -856,37 +923,19 @@ export default function App() {
     soundEngine.playUiClick();
     victoryAwardedRef.current = false;
     activeBossIdRef.current = null;
-    setIsMultiplayerSession(false);
-    setIsCoopSession(false);
-    setActiveCoopMissionNumber(null);
-    engineRef.current?.setMultiplayerActive(false);
-    engineRef.current?.setCoopMode(false, 0, null);
+    activeStoryIdRef.current = null;
+    activeMissionIdRef.current = null;
     setActiveBossId(null);
+    setActiveStoryId(null);
+    setActiveMissionId(null);
     setVictorySummary(null);
     setFailSummary(null);
-    setShowLevels(false);
-    setShowBosses(false);
-    setShowShop(false);
-    setShowRewards(false);
-    setShowSettings(false);
-    setShowMultiplayer(false);
-    setShowFriends(false);
-    setShowAuthModal(false);
+    closeAllModals();
     triggerTransitionVeil();
     engineRef.current?.loadLevel(LEVELS[0], true);
     engineRef.current?.setPhase('menu');
     setPhase('menu');
-  }, [triggerTransitionVeil]);
-
-  const handleLeaveMultiplayerMatch = useCallback(() => {
-    multiplayerClient.leaveRoom();
-    handleMainMenu();
-  }, [handleMainMenu]);
-
-  const handleReturnToMultiplayerRoom = useCallback(() => {
-    soundEngine.playUiClick();
-    multiplayerClient.returnToLobby();
-  }, []);
+  }, [triggerTransitionVeil, closeAllModals]);
 
   const handleJoystickMove = useCallback((x: number, y: number) => {
     engineRef.current?.setJoystick(x, y);
@@ -911,41 +960,6 @@ export default function App() {
     onPauseRequest: handlePause,
     onRestartRequest: handleRestart,
     onContextLost: setContextLost,
-    onLocalSyncState: (state: Omit<RemotePlayerSyncState, 'clientId' | 'name'>) => {
-      if (isMultiplayerSessionRef.current) {
-        multiplayerClient.sendPlayerState(state);
-      }
-    },
-    onLocalSyncEvent: (ev: MultiplayerGameEvent) => {
-      if (isMultiplayerSessionRef.current) {
-        multiplayerClient.sendPlayerEvent(ev);
-      }
-    },
-    onCoopSwitchesHeld: (held: string[], latched: string[]) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopSwitchesHeld(held, latched);
-      }
-    },
-    onCoopCollect: (kind: 'crystal' | 'coin', id: string, value?: number) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopCollect(kind, id, value);
-      }
-    },
-    onCoopDowned: (pos: { x: number; y: number; z: number }) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopDowned(pos);
-      }
-    },
-    onCoopReviveTeammate: (targetClientId?: string) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopRevive(targetClientId);
-      }
-    },
-    onCoopPortalState: (atPortal: boolean) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopPortalState(atPortal);
-      }
-    },
   });
 
   callbacksRef.current = {
@@ -955,41 +969,6 @@ export default function App() {
     onPauseRequest: handlePause,
     onRestartRequest: handleRestart,
     onContextLost: setContextLost,
-    onLocalSyncState: (state: Omit<RemotePlayerSyncState, 'clientId' | 'name'>) => {
-      if (isMultiplayerSessionRef.current) {
-        multiplayerClient.sendPlayerState(state);
-      }
-    },
-    onLocalSyncEvent: (ev: MultiplayerGameEvent) => {
-      if (isMultiplayerSessionRef.current) {
-        multiplayerClient.sendPlayerEvent(ev);
-      }
-    },
-    onCoopSwitchesHeld: (held: string[], latched: string[]) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopSwitchesHeld(held, latched);
-      }
-    },
-    onCoopCollect: (kind: 'crystal' | 'coin', id: string, value?: number) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopCollect(kind, id, value);
-      }
-    },
-    onCoopDowned: (pos: { x: number; y: number; z: number }) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopDowned(pos);
-      }
-    },
-    onCoopReviveTeammate: (targetClientId?: string) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopRevive(targetClientId);
-      }
-    },
-    onCoopPortalState: (atPortal: boolean) => {
-      if (isCoopSessionRef.current) {
-        multiplayerClient.sendCoopPortalState(atPortal);
-      }
-    },
   };
 
   // Mount Three.js engine once in isolated container
@@ -1004,17 +983,6 @@ export default function App() {
       onPauseRequest: () => callbacksRef.current.onPauseRequest(),
       onRestartRequest: () => callbacksRef.current.onRestartRequest(),
       onContextLost: (lost) => callbacksRef.current.onContextLost(lost),
-      onLocalSyncState: (st) => callbacksRef.current.onLocalSyncState(st),
-      onLocalSyncEvent: (ev) => callbacksRef.current.onLocalSyncEvent(ev),
-      onCoopSwitchesHeld: (held, latched) =>
-        callbacksRef.current.onCoopSwitchesHeld(held, latched),
-      onCoopCollect: (kind, id, val) =>
-        callbacksRef.current.onCoopCollect(kind, id, val),
-      onCoopDowned: (pos) => callbacksRef.current.onCoopDowned(pos),
-      onCoopReviveTeammate: (tid) =>
-        callbacksRef.current.onCoopReviveTeammate(tid),
-      onCoopPortalState: (atPortal) =>
-        callbacksRef.current.onCoopPortalState(atPortal),
     });
 
     engine.setCameraMode(saveData.settings.cameraMode);
@@ -1032,371 +1000,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subscribe to WebSocket multiplayer state, Co-op sync, reconnect & invite deep-link (?room=XXXXXX)
-  useEffect(() => {
-    const unsubSnap = multiplayerClient.subscribe(setMpSnapshot);
-    const unsubPeerState = multiplayerClient.onPeerState((state) => {
-      engineRef.current?.setRemotePlayerState(state);
-    });
-    const unsubPeerEvent = multiplayerClient.onPeerEvent(({ event }) => {
-      engineRef.current?.triggerRemotePlayerEvent(event);
-    });
-    const unsubStart = multiplayerClient.onGameStarted(
-      ({ levelNumber, mode, room, coopState }) => {
-        launchMultiplayerLevel(levelNumber, mode, room, coopState, 0);
-      },
-    );
-    const unsubRejoin = multiplayerClient.onGameRejoined(
-      ({ levelNumber, mode, elapsedTime, room, coopState }) => {
-        launchMultiplayerLevel(levelNumber, mode, room, coopState, elapsedTime);
-      },
-    );
-    const unsubCoopSync = multiplayerClient.onCoopStateSync((coopState) => {
-      engineRef.current?.applyCoopStateSync(coopState);
-    });
-    const unsubCoopCompleted = multiplayerClient.onCoopMissionCompleted(
-      ({ room, coopState, sharedTimeSeconds, stars }) => {
-        const myId = multiplayerClient.getSnapshot().clientId;
-        const partner = room.members.find((m) => m.clientId !== myId);
-        engineRef.current?.triggerCoopVictory(
-          sharedTimeSeconds,
-          stars,
-          partner?.name ?? null,
-          coopState.revivesCount,
-          coopState.completedSyncGroups.length,
-        );
-      },
-    );
-    const unsubCoopBothDowned = multiplayerClient.onCoopBothDowned(() => {
-      engineRef.current?.triggerCoopBothDowned(
-        'Both pilots entered stasis collapse! Retry the mission together.',
-      );
-    });
-    const unsubCoopRestarted = multiplayerClient.onCoopMissionRestarted(
-      ({ levelNumber, room, coopState }) => {
-        launchMultiplayerLevel(levelNumber, room.mode, room, coopState, 0);
-      },
-    );
-    const unsubReturn = multiplayerClient.onReturnedToLobby((room) => {
-      victoryAwardedRef.current = false;
-      activeBossIdRef.current = null;
-      setIsMultiplayerSession(false);
-      setIsCoopSession(false);
-      setActiveCoopMissionNumber(null);
-      setMultiplayerModalMode(room.mode);
-      engineRef.current?.setMultiplayerActive(false);
-      engineRef.current?.setCoopMode(false, 0, null);
-      setActiveBossId(null);
-      setVictorySummary(null);
-      setFailSummary(null);
-      engineRef.current?.loadLevel(LEVELS[0], true);
-      engineRef.current?.setPhase('menu');
-      setPhase('menu');
-      setShowMultiplayer(true);
-    });
-
-    const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('room');
-    if (inviteCode && /^\d{6}$/.test(inviteCode)) {
-      setInitialJoinCode(inviteCode);
-      setShowMultiplayer(true);
-      void multiplayerClient.connect().catch(() => {
-        // handled in MultiplayerModal status
-      });
-    } else if (multiplayerClient.hasReconnectSession()) {
-      void multiplayerClient.connect().catch(() => {
-        // automatic reconnect attempt if session saved
-      });
-    }
-
-    return () => {
-      unsubSnap();
-      unsubPeerState();
-      unsubPeerEvent();
-      unsubStart();
-      unsubRejoin();
-      unsubCoopSync();
-      unsubCoopCompleted();
-      unsubCoopBothDowned();
-      unsubCoopRestarted();
-      unsubReturn();
-    };
-  }, [launchMultiplayerLevel]);
-
-  // 1s ticker for reconnect grace countdown banner
-  useEffect(() => {
-    if (!mpSnapshot.peerReconnecting) return;
-    setReconnectNowMs(Date.now());
-    const id = window.setInterval(() => setReconnectNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [mpSnapshot.peerReconnecting]);
-
-  // Keep peer character rig cleared if partner permanently leaves during active match
-  useEffect(() => {
-    if (!isMultiplayerSession) return;
-    const room = mpSnapshot.room;
-    if (!room || room.members.length < 2) {
-      engineRef.current?.clearRemotePlayer();
-    }
-  }, [isMultiplayerSession, mpSnapshot.room]);
-
-  // Firebase Auth -> Player Profile + Firestore Social Subscriptions + WS Presence Auth
-  useEffect(() => {
-    let unsubSocial: (() => void) | null = null;
-    let cancelled = false;
-    let authEventReceived = false;
-    let redirectSettled = !hasPendingGoogleRedirect();
-    let latestUser: FirebaseUser | null = auth.currentUser;
-
-    const maybeFinishAuthInit = () => {
-      if (cancelled || !authEventReceived || !redirectSettled) return;
-      setAuthReady(true);
-
-      if (!autoLoginPromptCheckedRef.current) {
-        autoLoginPromptCheckedRef.current = true;
-        if (!latestUser) {
-          let guestDismissed = false;
-          try {
-            guestDismissed = window.sessionStorage.getItem('gravyx_guest_login_dismissed') === '1';
-          } catch {
-            guestDismissed = false;
-          }
-          const hasRoomParam = /^\d{6}$/.test(
-            new URLSearchParams(window.location.search).get('room') ?? '',
-          );
-          if (!guestDismissed && !hasRoomParam) {
-            setShowAuthModal(true);
-          }
-        }
-      }
-    };
-
-    void ensureAuthPersistence();
-    void resolveGoogleRedirectResult().then(({ user: redirectUser, errorMessage }) => {
-      if (cancelled) return;
-      redirectSettled = true;
-      if (errorMessage) {
-        setAuthError(errorMessage);
-        setShowAuthModal(true);
-      } else if (redirectUser) {
-        latestUser = redirectUser;
-        setAuthError(null);
-      }
-      maybeFinishAuthInit();
-    });
-
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (unsubSocial) {
-        unsubSocial();
-        unsubSocial = null;
-      }
-      authEventReceived = true;
-      latestUser = user;
-      setAuthUser(user);
-      maybeFinishAuthInit();
-
-      if (!user) {
-        cloudHydratedUidRef.current = null;
-        lastSyncedDigestRef.current = '';
-        setPlayerProfile(null);
-        setProfileLoading(false);
-        setFriends([]);
-        setIncomingRequests([]);
-        setOutgoingRequests([]);
-        setIncomingInvites([]);
-        setOutgoingInvites([]);
-        setRecentPlayers([]);
-        multiplayerClient.setAuthProvider(null);
-        return;
-      }
-
-      setAuthError(null);
-
-      setProfileLoading(true);
-      void (async () => {
-        try {
-          // 1. Fetch cross-device cloud save & merge safely without losing local progress
-          const cloudRes = await loadPrivateProgressFromCloud(user.uid).catch(() => null);
-          if (cancelled) return;
-
-          let activeSave = saveDataRef.current;
-          if (cloudRes?.save) {
-            activeSave = mergeSaveData(activeSave, cloudRes.save);
-            writeSaveData(activeSave);
-            saveDataRef.current = activeSave;
-            setSaveData(activeSave);
-          }
-
-          let effectiveName = playerNameRef.current;
-          if (
-            cloudRes?.nickname &&
-            (!activeSave.profilePrefs?.nicknameCustomized || effectiveName === 'Pilot')
-          ) {
-            effectiveName = setSavedPlayerName(cloudRes.nickname);
-            setPlayerName(effectiveName);
-          } else if (
-            !activeSave.profilePrefs?.nicknameCustomized &&
-            effectiveName === 'Pilot' &&
-            user.displayName
-          ) {
-            effectiveName = setSavedPlayerName(sanitizeCallsignInput(user.displayName));
-            setPlayerName(effectiveName);
-          }
-
-          // 2. Ensure public Google Profile & Public Stats doc
-          const prof = await ensurePlayerProfile(
-            user,
-            effectiveName,
-            activeSave.equipped,
-            activeSave,
-          );
-          if (cancelled) return;
-
-          cloudHydratedUidRef.current = prof.uid;
-          setPlayerProfile(prof);
-          setProfileLoading(false);
-
-          // 3. Push merged save back to cloud private progress
-          void syncPrivateProgressToCloud(prof.uid, activeSave, effectiveName);
-
-          multiplayerClient.setAuthProvider(async () => {
-            const cur = auth.currentUser;
-            if (!cur) return null;
-            const idToken = await cur.getIdToken();
-            return {
-              idToken,
-              playerId: prof.playerId,
-              callsign: playerNameRef.current,
-            };
-          });
-
-          const idToken = await user.getIdToken();
-          void multiplayerClient.authenticateWithFirebase(
-            idToken,
-            prof.playerId,
-            prof.callsign,
-          );
-
-          unsubSocial = subscribeToSocialGraph(prof.uid, {
-            onFriends: setFriends,
-            onIncomingRequests: setIncomingRequests,
-            onOutgoingRequests: setOutgoingRequests,
-            onIncomingInvites: setIncomingInvites,
-            onOutgoingInvites: setOutgoingInvites,
-            onRecentPlayers: setRecentPlayers,
-            onError: () => {
-              // surfaced cleanly by Firestore error handler
-            },
-          });
-        } catch (err) {
-          if (!cancelled) {
-            setProfileLoading(false);
-            const rawMsg = err instanceof Error ? err.message : '';
-            if (rawMsg.includes('Missing or insufficient permissions') || rawMsg.includes('permission-denied')) {
-              setAuthError('Pilot profile access was denied by database rules. Local play remains active.');
-            } else {
-              setAuthError('Could not sync your online pilot profile. Local save remains safe.');
-            }
-          }
-        }
-      })();
-    });
-
-    const unsubInvitePush = multiplayerClient.onLiveGameInvite(() => {
-      soundEngine.playUiClick();
-    });
-    const unsubSocialPush = multiplayerClient.onSocialPush(() => {
-      soundEngine.playUiClick();
-    });
-
-    return () => {
-      cancelled = true;
-      unsubAuth();
-      unsubInvitePush();
-      unsubSocialPush();
-      if (unsubSocial) unsubSocial();
-    };
-  }, []);
-
-  // Broadcast Online / In-Game presence whenever phase or level changes
-  useEffect(() => {
-    if (!playerProfile) return;
-    const isInGame = phase === 'playing' || phase === 'paused';
-    const lvlNum =
-      (activeBossId ? getBossLevelById(activeBossId)?.number : null) ??
-      LEVELS[activeLevelIndex]?.number ??
-      1;
-    multiplayerClient.updatePresence(
-      isInGame ? 'in-game' : 'online',
-      isInGame ? lvlNum : undefined,
-      playerName,
-    );
-  }, [playerProfile, phase, activeLevelIndex, activeBossId, playerName]);
-
-  // Automatically sync public game stats, Google avatar/name prefs, and private cloud progress
-  useEffect(() => {
-    if (!playerProfile || cloudHydratedUidRef.current !== playerProfile.uid) return;
-    const statsSnap = buildPublicStatsSnapshot(saveData);
-    const digest = JSON.stringify({
-      callsign: playerName,
-      equipped: saveData.equipped,
-      prefs: saveData.profilePrefs,
-      statsSnap,
-      ownedCount: saveData.ownedItemIds.length,
-      dailyTotal: saveData.dailyRewards.totalClaims,
-      claimedAch: saveData.claimedAchievements.length,
-    });
-    if (digest === lastSyncedDigestRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      lastSyncedDigestRef.current = digest;
-      void syncProfileMetadata(playerProfile, playerName, saveData.equipped, {
-        avatarMode: saveData.profilePrefs?.avatarMode ?? DEFAULT_PROFILE_PREFS.avatarMode,
-        avatarPresetId:
-          saveData.profilePrefs?.avatarPresetId ?? DEFAULT_PROFILE_PREFS.avatarPresetId,
-        publicStats: statsSnap,
-        googleDisplayName: authUser?.displayName ?? playerProfile.googleDisplayName,
-        avatarUrl: authUser?.photoURL ?? playerProfile.avatarUrl,
-      })
-        .then((updated) => {
-          setPlayerProfile(updated);
-        })
-        .catch(() => {
-          // non-fatal background sync
-        });
-      void syncPrivateProgressToCloud(playerProfile.uid, saveData, playerName);
-    }, 650);
-
-    return () => window.clearTimeout(timer);
-  }, [playerProfile, authUser, playerName, saveData]);
-
-  // Record recent multiplayer teammates automatically when matched in a room
-  useEffect(() => {
-    if (!playerProfile || !mpSnapshot.room) return;
-    const room = mpSnapshot.room;
-    for (const m of room.members) {
-      if (!m.uid || !m.playerId || m.uid === playerProfile.uid) continue;
-      const recordKey = `${room.code}:${m.uid}`;
-      if (recordedPeersRef.current.has(recordKey)) continue;
-      recordedPeersRef.current.add(recordKey);
-      void recordRecentTeammate(playerProfile.uid, {
-        uid: m.uid,
-        playerId: m.playerId,
-        callsign: m.name,
-        skinId: m.appearance.skinId,
-        levelNumber: room.levelNumber,
-        roomCode: room.code,
-      });
-    }
-  }, [playerProfile, mpSnapshot.room]);
-
   const continueIndex = Math.max(
     0,
     Math.min(LEVELS.length - 1, saveData.highestUnlocked - 1),
   );
   const continueLevel = LEVELS[continueIndex] ?? LEVELS[0];
 
-  // Unlock Web Audio and keep WakeLock active on user interaction (no random tap fullscreen hijack)
+  // Unlock Web Audio and keep WakeLock active on user interaction
   useEffect(() => {
     const onPointerUp = () => {
       soundEngine.unlock();
@@ -1408,11 +1018,12 @@ export default function App() {
     return () => window.removeEventListener('pointerup', onPointerUp);
   }, [phase]);
 
-  // Auto-pause on visibilitychange (tab/app switch), suspend/resume audio, and re-acquire WakeLock on return
+  // Auto-pause on visibilitychange (tab/app switch), flush save, and suspend/resume audio
   useEffect(() => {
     const onVisibilityChange = () => {
       soundEngine.setAppHidden(document.hidden);
       if (document.hidden) {
+        flushSaveData(saveDataRef.current);
         if (phase === 'playing') {
           autoPausedByPortraitRef.current = false;
           engineRef.current?.setPhase('paused');
@@ -1446,15 +1057,14 @@ export default function App() {
   const anyModalOpen =
     showLevels ||
     showBosses ||
+    showStory ||
+    showMissions ||
     showShop ||
     showRewards ||
     showSettings ||
-    showMultiplayer ||
-    showFriends ||
-    showProfile ||
-    showAuthModal;
+    showProfile;
 
-  // Suspend background WebGL rendering while fullscreen modals (such as Shop 3D preview) are open
+  // Suspend background WebGL rendering while fullscreen modals are open
   useEffect(() => {
     engineRef.current?.setRenderSuspended(anyModalOpen);
   }, [anyModalOpen]);
@@ -1482,20 +1092,7 @@ export default function App() {
       if (anyModalOpen) {
         if (e.code === 'Escape') {
           e.preventDefault();
-          setShowLevels(false);
-          setShowBosses(false);
-          setShowShop(false);
-          setShowRewards(false);
-          setShowSettings(false);
-          setShowMultiplayer(false);
-          setShowFriends(false);
-          setShowProfile(false);
-          setShowAuthModal(false);
-          try {
-            window.sessionStorage.setItem('gravyx_guest_login_dismissed', '1');
-          } catch {
-            // ignore storage restrictions
-          }
+          closeAllModals();
         }
         return;
       }
@@ -1522,7 +1119,15 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, anyModalOpen, launchLevel, continueIndex, handleResume, portraitBlocked]);
+  }, [
+    phase,
+    anyModalOpen,
+    launchLevel,
+    continueIndex,
+    handleResume,
+    portraitBlocked,
+    closeAllModals,
+  ]);
 
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
     soundEngine.unlock();
@@ -1558,14 +1163,6 @@ export default function App() {
     });
   }, [updateSettings]);
 
-  const handleCoopRevive = useCallback(() => {
-    engineRef.current?.tryManualCoopRevive();
-  }, []);
-
-  const handleCoopStasisRequest = useCallback(() => {
-    engineRef.current?.requestTrapDowned();
-  }, []);
-
   const handleSkipBossIntro = useCallback(() => {
     engineRef.current?.skipBossIntro();
   }, []);
@@ -1590,41 +1187,18 @@ export default function App() {
     writeSaveData(updated);
     saveDataRef.current = updated;
     setSaveData(updated);
-    if (mpSnapshot.room) {
-      multiplayerClient.updateProfile(playerName, updated.equipped);
-    }
   };
 
-  const handleChangePlayerName = (nextName: string) => {
-    const cleaned = setSavedPlayerName(nextName);
-    setPlayerName(cleaned);
-    const updated: SaveData = {
-      ...saveDataRef.current,
-      profilePrefs: {
-        ...DEFAULT_PROFILE_PREFS,
-        ...(saveDataRef.current.profilePrefs ?? {}),
-        nicknameCustomized: true,
-      },
-    };
-    writeSaveData(updated);
-    saveDataRef.current = updated;
-    setSaveData(updated);
-    if (mpSnapshot.room) {
-      multiplayerClient.updateProfile(cleaned, saveDataRef.current.equipped);
-    }
-  };
-
-  const handleSaveProfileEdit = async (payload: {
+  const handleSaveProfileEdit = (payload: {
     nickname: string;
     avatarMode: ProfileAvatarMode;
     avatarPresetId: AvatarPresetId;
   }) => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    const cleaned = setSavedPlayerName(payload.nickname);
-    setPlayerName(cleaned);
+    const withName = setSavedPlayerName(saveDataRef.current, payload.nickname);
     const updatedSave: SaveData = {
-      ...saveDataRef.current,
+      ...withName,
       profilePrefs: {
         avatarMode: payload.avatarMode,
         avatarPresetId: payload.avatarPresetId,
@@ -1634,27 +1208,6 @@ export default function App() {
     writeSaveData(updatedSave);
     saveDataRef.current = updatedSave;
     setSaveData(updatedSave);
-
-    if (mpSnapshot.room) {
-      multiplayerClient.updateProfile(cleaned, updatedSave.equipped);
-    }
-
-    if (playerProfile) {
-      const updatedProf = await syncProfileMetadata(
-        playerProfile,
-        cleaned,
-        updatedSave.equipped,
-        {
-          avatarMode: payload.avatarMode,
-          avatarPresetId: payload.avatarPresetId,
-          publicStats: buildPublicStatsSnapshot(updatedSave),
-          googleDisplayName: authUser?.displayName ?? playerProfile.googleDisplayName,
-          avatarUrl: authUser?.photoURL ?? playerProfile.avatarUrl,
-        },
-      );
-      setPlayerProfile(updatedProf);
-      await syncPrivateProgressToCloud(playerProfile.uid, updatedSave, cleaned);
-    }
   };
 
   const handleClaimDaily = (): DailyRewardTier | null => {
@@ -1679,154 +1232,26 @@ export default function App() {
     return res.achievement;
   };
 
-  const dismissAuthModal = useCallback(() => {
-    soundEngine.playUiClick();
-    try {
-      window.sessionStorage.setItem('gravyx_guest_login_dismissed', '1');
-    } catch {
-      // ignore storage restrictions
-    }
-    setShowAuthModal(false);
-  }, []);
-
-  const handleSignInWithGoogle = async (options?: {
-    preferRedirect?: boolean;
-  }): Promise<GoogleSignInResult> => {
-    soundEngine.unlock();
-    soundEngine.playUiClick();
-    setAuthError(null);
-    return await signInWithGoogle(options);
-  };
-
-  const handleSignOut = async () => {
-    soundEngine.playUiClick();
-    setAuthError(null);
-    cloudHydratedUidRef.current = null;
-    lastSyncedDigestRef.current = '';
-    multiplayerClient.setAuthProvider(null);
-    await signOutFirebase();
-    setPlayerProfile(null);
-  };
-
-  const ensureActiveWaitingRoomCode = useCallback(async (): Promise<{
-    code: string;
-    levelNumber: number;
-  }> => {
-    const currentSnap = multiplayerClient.getSnapshot();
-    if (
-      currentSnap.room &&
-      currentSnap.room.status === 'waiting' &&
-      currentSnap.room.members.length < 2
-    ) {
-      return {
-        code: currentSnap.room.code,
-        levelNumber: currentSnap.room.levelNumber,
-      };
-    }
-
-    const modeToUse: RoomMode = multiplayerModalMode === 'coop' ? 'coop' : 'versus';
-    const fallbackLevelNum =
-      modeToUse === 'coop'
-        ? 1
-        : LEVELS[
-            Math.max(0, Math.min(LEVELS.length - 1, saveDataRef.current.highestUnlocked - 1))
-          ]?.number ?? 1;
-
-    const sent = await multiplayerClient.createRoom(
-      playerName,
-      saveDataRef.current.equipped,
-      fallbackLevelNum,
-      modeToUse,
-    );
-    if (!sent) {
-      throw new Error('Could not connect to multiplayer server to create a room.');
-    }
-
-    const createdRoom = await new Promise<{ code: string; levelNumber: number }>(
-      (resolve, reject) => {
-        const timeout = window.setTimeout(() => {
-          unsub();
-          reject(new Error('Timed out creating multiplayer room.'));
-        }, 5000);
-        const unsub = multiplayerClient.subscribe((snap) => {
-          if (snap.room && snap.room.status === 'waiting') {
-            window.clearTimeout(timeout);
-            unsub();
-            resolve({ code: snap.room.code, levelNumber: snap.room.levelNumber });
-          } else if (snap.lastError) {
-            window.clearTimeout(timeout);
-            unsub();
-            reject(new Error(snap.lastError));
-          }
-        });
-      },
-    );
-    return createdRoom;
-  }, [playerName, multiplayerModalMode]);
-
-  const handleInviteFriendToRoom = useCallback(
-    async (friendUid: string) => {
-      if (!playerProfile) {
-        throw new Error('Please sign in first to invite friends.');
-      }
-      const room = await ensureActiveWaitingRoomCode();
-      await sendGameInvitation(playerProfile, friendUid, room.code, room.levelNumber);
-    },
-    [playerProfile, ensureActiveWaitingRoomCode],
-  );
-
-  const handleAcceptGameInvite = useCallback(
-    async (invite: GameInviteRecord) => {
-      soundEngine.unlock();
-      soundEngine.playUiClick();
-      setInviteBannerBusy(true);
-      try {
-        await respondToGameInvitation(invite, 'accepted');
-        setShowFriends(false);
-        setShowMultiplayer(true);
-        await multiplayerClient.joinRoom(
-          invite.roomCode,
-          playerName,
-          saveDataRef.current.equipped,
-        );
-      } finally {
-        setInviteBannerBusy(false);
-      }
-    },
-    [playerName],
-  );
-
-  const handleDeclineGameInvite = useCallback(async (invite: GameInviteRecord) => {
-    soundEngine.playUiClick();
-    setInviteBannerBusy(true);
-    try {
-      await respondToGameInvitation(invite, 'declined');
-    } finally {
-      setInviteBannerBusy(false);
-    }
-  }, []);
-
-  const onlineFriendsCount = useMemo(
-    () =>
-      friends.filter((f) => {
-        const st = mpSnapshot.presenceByUid[f.friendUid]?.status;
-        return st === 'online' || st === 'in-game';
-      }).length,
-    [friends, mpSnapshot.presenceByUid],
-  );
-
-  const friendsNotificationCount = incomingRequests.length + incomingInvites.length;
-
   const showTouchControls =
     phase === 'playing' && saveData.settings.touchControls !== 'off';
 
+  const currentStoryChapter = activeStoryId
+    ? getStoryChapterById(activeStoryId)
+    : undefined;
+  const currentOfflineMission = activeMissionId
+    ? getOfflineMissionById(activeMissionId)
+    : undefined;
   const currentLevel =
-    (activeCoopMissionNumber !== null ? getCoopMissionByNumber(activeCoopMissionNumber) : null) ??
+    currentStoryChapter?.level ??
+    currentOfflineMission?.level ??
     (activeBossId ? getBossLevelById(activeBossId) : null) ??
     LEVELS[activeLevelIndex] ??
     LEVELS[0];
+
   const totalStars = getTotalStars(saveData);
   const completedCount = getCompletedCount(saveData);
+  const storyClearedCount = getStoryClearedCount(saveData);
+  const missionsCompletedCount = getMissionsCompletedCount(saveData);
   const equippedSkinName =
     SHOP_ITEMS.find((i) => i.skinId === saveData.equipped.skinId)?.name ??
     'Aegis Vanguard';
@@ -1843,65 +1268,39 @@ export default function App() {
         })()
       : null;
 
-  const hudMultiplayerInfo = useMemo<HudMultiplayerInfo | null>(() => {
-    if (!isMultiplayerSession) return null;
-    if (mpSnapshot.room) {
-      const peer = mpSnapshot.room.members.find(
-        (m) => m.clientId !== mpSnapshot.clientId,
-      );
-      const recon = mpSnapshot.peerReconnecting;
-      const remainingSeconds = recon
-        ? Math.max(
-            0,
-            recon.graceSeconds -
-              Math.floor((reconnectNowMs - recon.startedAtMs) / 1000),
-          )
-        : 0;
-      return {
-        roomCode: mpSnapshot.room.code,
-        mode: mpSnapshot.room.mode,
-        connectionStatus: mpSnapshot.connectionStatus,
-        peerName: peer?.name ?? null,
-        peerOnline: Boolean(peer?.connected),
-        peerFinished: Boolean(peer?.finished),
-        peerFinishTime: peer?.finishTime ?? null,
-        latencyMs: mpSnapshot.latencyMs,
-        notice: mpSnapshot.notice,
-        peerReconnecting: recon ? { name: recon.name, remainingSeconds } : null,
-        onCoopRevive: isCoopSession ? handleCoopRevive : undefined,
-        onCoopStasisRequest: isCoopSession ? handleCoopStasisRequest : undefined,
-      };
-    }
-    return {
-      roomCode: 'OFFLINE',
-      mode: isCoopSession ? 'coop' : 'versus',
-      connectionStatus: mpSnapshot.connectionStatus,
-      peerName: null,
-      peerOnline: false,
-      peerFinished: false,
-      peerFinishTime: null,
-      latencyMs: null,
-      notice: mpSnapshot.lastError ?? mpSnapshot.notice,
-      peerReconnecting: null,
-    };
-  }, [
-    isMultiplayerSession,
-    isCoopSession,
-    mpSnapshot.room,
-    mpSnapshot.clientId,
-    mpSnapshot.peerReconnecting,
-    mpSnapshot.connectionStatus,
-    mpSnapshot.latencyMs,
-    mpSnapshot.notice,
-    mpSnapshot.lastError,
-    reconnectNowMs,
-    handleCoopRevive,
-    handleCoopStasisRequest,
-  ]);
+  const nextStoryForVictory =
+    victorySummary?.isStory
+      ? (() => {
+          const nextNum = victorySummary.levelNumber + 1;
+          const candidate = getStoryChapterByNumber(nextNum);
+          return candidate && isStoryChapterUnlocked(saveData, nextNum) ? candidate : null;
+        })()
+      : null;
+
+  const nextMissionForVictory =
+    victorySummary?.isMission
+      ? (() => {
+          const nextNum = victorySummary.levelNumber + 1;
+          const candidate = getOfflineMissionByNumber(nextNum);
+          return candidate && isMissionUnlocked(saveData, nextNum) ? candidate : null;
+        })()
+      : null;
+
+  const victoryStoryOutroLines = victorySummary?.isStory
+    ? getStoryChapterById(victorySummary.levelId)?.outroDialogue
+    : undefined;
+
+  const hasNextLevelForVictory = victorySummary?.isBossArena
+    ? Boolean(nextBossForVictory)
+    : victorySummary?.isStory
+      ? Boolean(nextStoryForVictory)
+      : victorySummary?.isMission
+        ? Boolean(nextMissionForVictory)
+        : activeLevelIndex + 1 < LEVELS.length;
 
   return (
     <div className="fixed inset-0 w-full h-full overflow-hidden bg-[#060a12] select-none overscroll-none touch-manipulation">
-      {/* Isolated 100% Fullscreen WebGL Viewport Container (rotates cleanly inside #gameRoot) */}
+      {/* Isolated 100% Fullscreen WebGL Viewport Container */}
       <div
         ref={mountRef}
         className="fixed inset-0 w-full h-full z-0 overscroll-none touch-none"
@@ -1935,22 +1334,15 @@ export default function App() {
           crystals={saveData.crystals}
           totalStars={totalStars}
           completedCount={completedCount}
+          storyClearedCount={storyClearedCount}
+          missionsCompletedCount={missionsCompletedCount}
           continueLevelNumber={continueLevel.number}
           continueLevelName={continueLevel.name}
           equippedSkinName={equippedSkinName}
           equippedSkinId={saveData.equipped.skinId}
           playerDisplayName={playerName}
-          googleDisplayName={authUser?.displayName ?? playerProfile?.googleDisplayName ?? null}
-          authEmail={authUser?.email ?? null}
-          isSignedIn={Boolean(authUser)}
-          playerId={playerProfile?.playerId ?? null}
-          avatarUrl={authUser?.photoURL ?? playerProfile?.avatarUrl ?? null}
-          avatarMode={saveData.profilePrefs?.avatarMode ?? playerProfile?.avatarMode ?? 'google'}
-          avatarPresetId={
-            saveData.profilePrefs?.avatarPresetId ??
-            playerProfile?.avatarPresetId ??
-            'vanguard-crest'
-          }
+          avatarMode={saveData.profilePrefs?.avatarMode ?? 'suit'}
+          avatarPresetId={saveData.profilePrefs?.avatarPresetId ?? 'vanguard-crest'}
           claimableRewardsCount={claimableRewardsCount}
           dailyAvailable={dailyAvailable}
           defeatedBossCount={
@@ -1963,16 +1355,9 @@ export default function App() {
           audioEnabled={saveData.settings.sfxEnabled || saveData.settings.musicEnabled}
           viewport={viewport}
           onPlay={() => launchLevel(continueIndex)}
-          onOpenLogin={() => {
-            soundEngine.unlock();
-            soundEngine.playUiClick();
-            setShowAuthModal(true);
-          }}
           onOpenProfile={() => {
             soundEngine.unlock();
             soundEngine.playUiClick();
-            setInspectProfileTarget(null);
-            setProfileOpenedFromFriends(false);
             setShowProfile(true);
           }}
           onOpenLevels={() => {
@@ -1987,14 +1372,21 @@ export default function App() {
             setLevelsInitialView('worlds');
             setShowLevels(true);
           }}
-          onOpenCoop={() => {
+          onOpenProgressMap={() => {
             soundEngine.unlock();
             soundEngine.playUiClick();
-            setMultiplayerModalMode('coop');
-            setShowMultiplayer(true);
-            void multiplayerClient.connect().catch(() => {
-              // handled in MultiplayerModal
-            });
+            setLevelsInitialView('map');
+            setShowLevels(true);
+          }}
+          onOpenStory={() => {
+            soundEngine.unlock();
+            soundEngine.playUiClick();
+            setShowStory(true);
+          }}
+          onOpenMissions={() => {
+            soundEngine.unlock();
+            soundEngine.playUiClick();
+            setShowMissions(true);
           }}
           onOpenCharacters={() => {
             soundEngine.unlock();
@@ -2025,32 +1417,6 @@ export default function App() {
             soundEngine.playUiClick();
             setShowBosses(true);
           }}
-          onOpenMultiplayer={() => {
-            soundEngine.unlock();
-            soundEngine.playUiClick();
-            setMultiplayerModalMode('versus');
-            setShowMultiplayer(true);
-            void multiplayerClient.connect().catch(() => {
-              // handled in MultiplayerModal
-            });
-          }}
-          onOpenFriends={() => {
-            soundEngine.unlock();
-            soundEngine.playUiClick();
-            setFriendsInitialTab(
-              incomingInvites.length > 0
-                ? 'invites'
-                : incomingRequests.length > 0
-                  ? 'requests'
-                  : 'friends',
-            );
-            setShowFriends(true);
-          }}
-          friendsNotificationCount={friendsNotificationCount}
-          onlineFriendsCount={onlineFriendsCount}
-          multiplayerRoomCode={mpSnapshot.room?.code ?? null}
-          multiplayerRoomMode={mpSnapshot.room?.mode ?? null}
-          multiplayerPlayerCount={mpSnapshot.room?.members.length ?? 0}
           onOpenSettings={() => {
             soundEngine.unlock();
             soundEngine.playUiClick();
@@ -2058,16 +1424,6 @@ export default function App() {
           }}
           onToggleMute={toggleMute}
           onToggleFullscreen={handleToggleFullscreen}
-        />
-      )}
-
-      {/* Live Incoming Room Invitation Banner in Lobby */}
-      {phase === 'menu' && !anyModalOpen && incomingInvites.length > 0 && (
-        <InviteBanner
-          invite={incomingInvites[0]}
-          busy={inviteBannerBusy}
-          onAccept={(inv) => void handleAcceptGameInvite(inv)}
-          onDecline={(inv) => void handleDeclineGameInvite(inv)}
         />
       )}
 
@@ -2079,7 +1435,6 @@ export default function App() {
             coins={saveData.coins}
             audioEnabled={saveData.settings.sfxEnabled || saveData.settings.musicEnabled}
             viewport={viewport}
-            multiplayerInfo={hudMultiplayerInfo}
             onPause={handlePause}
             onRestart={handleRestart}
             onToggleMute={toggleMute}
@@ -2118,15 +1473,18 @@ export default function App() {
           levelNumber={currentLevel.number}
           levelName={currentLevel.name}
           isBoss={Boolean(activeBossId)}
-          isMultiplayer={isMultiplayerSession}
-          isCoop={isCoopSession}
-          roomCode={mpSnapshot.room?.code ?? null}
+          isStory={Boolean(activeStoryId)}
+          isMission={Boolean(activeMissionId)}
           onResume={handleResume}
           onRestart={handleRestart}
           onOpenLevels={() => {
             soundEngine.playUiClick();
             if (activeBossId) {
               setShowBosses(true);
+            } else if (activeStoryId) {
+              setShowStory(true);
+            } else if (activeMissionId) {
+              setShowMissions(true);
             } else {
               setShowLevels(true);
             }
@@ -2135,7 +1493,6 @@ export default function App() {
             soundEngine.playUiClick();
             setShowSettings(true);
           }}
-          onLeaveRoom={handleLeaveMultiplayerMatch}
           onMainMenu={handleMainMenu}
         />
       )}
@@ -2143,34 +1500,15 @@ export default function App() {
       {phase === 'victory' && victorySummary && !anyModalOpen && (
         <VictoryModal
           summary={victorySummary}
-          hasNextLevel={
-            victorySummary.isBossArena
-              ? Boolean(nextBossForVictory)
-              : activeLevelIndex + 1 < LEVELS.length
-          }
-          multiplayerInfo={
-            isMultiplayerSession && mpSnapshot.room
-              ? (() => {
-                  const peer = mpSnapshot.room.members.find(
-                    (m) => m.clientId !== mpSnapshot.clientId,
-                  );
-                  return {
-                    roomCode: mpSnapshot.room.code,
-                    peerName: peer?.name ?? null,
-                    peerFinished: Boolean(peer?.finished),
-                    peerFinishTime: peer?.finishTime ?? null,
-                    isFirstFinisher: mpSnapshot.room.winnerId
-                      ? mpSnapshot.room.winnerId === mpSnapshot.clientId
-                      : null,
-                    onReturnToRoom: handleReturnToMultiplayerRoom,
-                    onLeaveRoom: handleLeaveMultiplayerMatch,
-                  };
-                })()
-              : null
-          }
+          hasNextLevel={hasNextLevelForVictory}
+          storyOutroLines={victoryStoryOutroLines}
           onNextLevel={() => {
             if (victorySummary.isBossArena && nextBossForVictory) {
               launchBossLevel(nextBossForVictory.id);
+            } else if (victorySummary.isStory && nextStoryForVictory) {
+              launchStoryChapter(nextStoryForVictory);
+            } else if (victorySummary.isMission && nextMissionForVictory) {
+              launchOfflineMission(nextMissionForVictory);
             } else {
               launchLevel(activeLevelIndex + 1);
             }
@@ -2193,172 +1531,53 @@ export default function App() {
       {phase === 'failed' && failSummary && !anyModalOpen && (
         <FailedModal
           summary={failSummary}
-          isMultiplayer={isMultiplayerSession}
-          isCoop={isCoopSession}
           onRetry={handleRestart}
           onOpenLevels={() => {
             soundEngine.playUiClick();
             if (activeBossId) {
               setShowBosses(true);
+            } else if (activeStoryId) {
+              setShowStory(true);
+            } else if (activeMissionId) {
+              setShowMissions(true);
             } else {
               setShowLevels(true);
             }
           }}
-          onLeaveRoom={handleLeaveMultiplayerMatch}
           onMainMenu={handleMainMenu}
-        />
-      )}
-
-      {showMultiplayer && (
-        <MultiplayerModal
-          snapshot={mpSnapshot}
-          playerName={playerName}
-          equipped={saveData.equipped}
-          initialJoinCode={initialJoinCode}
-          initialMode={multiplayerModalMode}
-          coopStats={saveData.coopStats ?? {}}
-          hasReconnectSession={multiplayerClient.hasReconnectSession()}
-          friends={friends}
-          presenceByUid={mpSnapshot.presenceByUid}
-          isSignedIn={Boolean(playerProfile)}
-          onChangePlayerName={handleChangePlayerName}
-          onConnect={() => {
-            void multiplayerClient.connect().catch(() => {
-              // handled by snapshot error
-            });
-          }}
-          onReconnectRoom={() => {
-            soundEngine.playUiClick();
-            void multiplayerClient.attemptReconnectRoom();
-          }}
-          onCreateRoom={(lvlNum, mode) => {
-            soundEngine.playUiClick();
-            void multiplayerClient.createRoom(playerName, saveData.equipped, lvlNum, mode);
-          }}
-          onJoinRoom={(code) => {
-            soundEngine.playUiClick();
-            void multiplayerClient.joinRoom(code, playerName, saveData.equipped);
-          }}
-          onLeaveRoom={() => {
-            soundEngine.playUiClick();
-            multiplayerClient.leaveRoom();
-          }}
-          onSetReady={(ready) => {
-            soundEngine.playUiClick();
-            multiplayerClient.setReady(ready);
-          }}
-          onSelectLevel={(lvlNum, mode) => {
-            soundEngine.playUiClick();
-            multiplayerClient.selectLevel(lvlNum, mode);
-          }}
-          onSetRoomMode={(mode) => {
-            soundEngine.playUiClick();
-            multiplayerClient.setRoomMode(mode);
-          }}
-          onStartGame={() => {
-            soundEngine.playUiClick();
-            multiplayerClient.startGame();
-          }}
-          onInviteFriend={handleInviteFriendToRoom}
-          onOpenFriends={() => {
-            soundEngine.playUiClick();
-            setShowMultiplayer(false);
-            setShowFriends(true);
-          }}
-          onSendChat={(text) => multiplayerClient.sendRoomChat(text)}
-          onDismissChatError={() => multiplayerClient.clearChatError()}
-          onDismissError={() => multiplayerClient.clearError()}
-          onDismissNotice={() => multiplayerClient.clearNotice()}
-          onClose={() => {
-            soundEngine.playUiClick();
-            setShowMultiplayer(false);
-          }}
-        />
-      )}
-
-      {showFriends && (
-        <FriendsModal
-          authReady={authReady}
-          authUser={authUser}
-          profile={playerProfile}
-          profileLoading={profileLoading}
-          friends={friends}
-          incomingRequests={incomingRequests}
-          outgoingRequests={outgoingRequests}
-          incomingInvites={incomingInvites}
-          outgoingInvites={outgoingInvites}
-          recentPlayers={recentPlayers}
-          presenceByUid={mpSnapshot.presenceByUid}
-          activeRoomCode={mpSnapshot.room?.code ?? null}
-          initialTab={friendsInitialTab}
-          onSignIn={handleSignInWithGoogle}
-          onSignOut={handleSignOut}
-          onSendFriendRequest={async (target: PlayerDirectoryEntry) => {
-            if (!playerProfile) throw new Error('Sign in required.');
-            await sendFriendRequest(playerProfile, target);
-          }}
-          onAcceptFriendRequest={async (req) => {
-            if (!playerProfile) throw new Error('Sign in required.');
-            await acceptFriendRequest(playerProfile, req);
-          }}
-          onRejectOrCancelRequest={async (req) => {
-            await rejectOrCancelFriendRequest(req.pairId);
-          }}
-          onRemoveFriend={async (friendship) => {
-            await removeFriendship(friendship.pairId, friendship.friendUid);
-          }}
-          onInviteFriendToRoom={handleInviteFriendToRoom}
-          onAcceptGameInvite={handleAcceptGameInvite}
-          onDeclineGameInvite={handleDeclineGameInvite}
-          onOpenMyProfile={() => {
-            soundEngine.playUiClick();
-            setInspectProfileTarget(null);
-            setProfileOpenedFromFriends(true);
-            setShowFriends(false);
-            setShowProfile(true);
-          }}
-          onViewPlayerProfile={(target) => {
-            soundEngine.playUiClick();
-            setInspectProfileTarget(target);
-            setProfileOpenedFromFriends(true);
-            setShowFriends(false);
-            setShowProfile(true);
-          }}
-          onClose={() => {
-            soundEngine.playUiClick();
-            setShowFriends(false);
-          }}
         />
       )}
 
       {showProfile && (
         <PlayerProfileModal
-          authReady={authReady}
-          authUser={authUser}
-          myProfile={playerProfile}
           playerName={playerName}
           saveData={saveData}
-          inspectTarget={inspectProfileTarget}
-          presenceByUid={mpSnapshot.presenceByUid}
           onSaveProfileEdit={handleSaveProfileEdit}
-          onSignIn={handleSignInWithGoogle}
-          onSignOut={handleSignOut}
-          onBackToFriends={
-            profileOpenedFromFriends
-              ? () => {
-                  soundEngine.playUiClick();
-                  setShowProfile(false);
-                  setInspectProfileTarget(null);
-                  setProfileOpenedFromFriends(false);
-                  setShowFriends(true);
-                }
-              : undefined
-          }
           onClose={() => {
             soundEngine.playUiClick();
             setShowProfile(false);
-            setInspectProfileTarget(null);
-            setProfileOpenedFromFriends(false);
+          }}
+        />
+      )}
+
+      {showStory && (
+        <StoryModeModal
+          saveData={saveData}
+          onSelectChapter={launchStoryChapter}
+          onClose={() => {
+            soundEngine.playUiClick();
+            setShowStory(false);
+          }}
+        />
+      )}
+
+      {showMissions && (
+        <OfflineMissionsModal
+          saveData={saveData}
+          onSelectMission={launchOfflineMission}
+          onClose={() => {
+            soundEngine.playUiClick();
+            setShowMissions(false);
           }}
         />
       )}
@@ -2429,36 +1648,6 @@ export default function App() {
         />
       )}
 
-      {showAuthModal && (
-        <AuthLoginModal
-          authReady={authReady}
-          authUser={authUser}
-          playerProfile={playerProfile}
-          profileLoading={profileLoading}
-          playerName={playerName}
-          equippedSkinId={saveData.equipped.skinId}
-          avatarMode={saveData.profilePrefs?.avatarMode ?? playerProfile?.avatarMode ?? 'google'}
-          avatarPresetId={
-            saveData.profilePrefs?.avatarPresetId ??
-            playerProfile?.avatarPresetId ??
-            'vanguard-crest'
-          }
-          externalError={authError}
-          onClearExternalError={() => setAuthError(null)}
-          onSignIn={handleSignInWithGoogle}
-          onSignOut={handleSignOut}
-          onOpenProfile={() => {
-            soundEngine.playUiClick();
-            setShowAuthModal(false);
-            setInspectProfileTarget(null);
-            setProfileOpenedFromFriends(false);
-            setShowProfile(true);
-          }}
-          onContinueAsGuest={dismissAuthModal}
-          onClose={dismissAuthModal}
-        />
-      )}
-
       {/* Smooth Cinematic World & Sector Launch Curtain */}
       {transitionVeil !== null && (
         <div className="fixed inset-0 z-[60] pointer-events-none flex flex-col items-center justify-center bg-[#04070e]/55 px-4 text-center transition-opacity duration-300">
@@ -2483,7 +1672,6 @@ export default function App() {
           )}
         </div>
       )}
-
     </div>
   );
 }

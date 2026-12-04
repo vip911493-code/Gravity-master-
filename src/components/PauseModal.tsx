@@ -6,14 +6,12 @@ interface PauseModalProps {
   levelNumber: number;
   levelName: string;
   isBoss?: boolean;
-  isMultiplayer?: boolean;
-  isCoop?: boolean;
-  roomCode?: string | null;
+  isStory?: boolean;
+  isMission?: boolean;
   onResume: () => void;
   onRestart: () => void;
   onOpenLevels: () => void;
   onOpenSettings: () => void;
-  onLeaveRoom?: () => void;
   onMainMenu: () => void;
 }
 
@@ -21,17 +19,47 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   levelNumber,
   levelName,
   isBoss = false,
-  isMultiplayer = false,
-  isCoop = false,
-  roomCode = null,
+  isStory = false,
+  isMission = false,
   onResume,
   onRestart,
   onOpenLevels,
   onOpenSettings,
-  onLeaveRoom,
   onMainMenu,
 }) => {
   const code = String(isBoss ? Math.max(1, levelNumber - 100) : levelNumber).padStart(2, '0');
+
+  const headerTone = isBoss
+    ? 'text-rose-400'
+    : isStory
+      ? 'text-violet-300'
+      : isMission
+        ? 'text-emerald-300'
+        : 'text-cyan-400';
+
+  const modeTag = isBoss
+    ? `BOSS ARENA ${code}`
+    : isStory
+      ? `STORY CHAPTER ${code}`
+      : isMission
+        ? `MISSION ${code}`
+        : `SECTOR ${code}`;
+
+  const restartLabel = isBoss
+    ? 'RESTART BOSS FIGHT'
+    : isStory
+      ? 'RESTART CHAPTER'
+      : isMission
+        ? 'RESTART MISSION'
+        : 'RESTART SECTOR';
+
+  const selectLabel = isBoss
+    ? 'SELECT BOSS'
+    : isStory
+      ? 'STORY CHAPTERS'
+      : isMission
+        ? 'MISSIONS'
+        : 'SELECT SECTOR';
 
   return (
     <div className="fixed inset-0 z-40 safe-area-screen flex items-center justify-center bg-[#04070e]/88">
@@ -54,17 +82,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </button>
 
         <div className="px-10 text-center pb-3.5 border-b border-cyan-500/20 shrink-0">
-          <div
-            className={`text-xs font-display font-semibold tracking-wider ${
-              isBoss ? 'text-rose-400' : isCoop ? 'text-emerald-400' : 'text-cyan-400'
-            }`}
-          >
-            {isBoss
-              ? `BOSS ARENA ${code}`
-              : isCoop
-                ? `CO-OP MISSION ${code}`
-                : `SECTOR ${code}`}{' '}
-            · {levelName.toUpperCase()}
+          <div className={`text-xs font-display font-semibold tracking-wider ${headerTone}`}>
+            {modeTag} · {levelName.toUpperCase()}
           </div>
           <h2 className="font-display font-bold text-2xl text-slate-100 mt-1 tracking-wide">
             PAUSED
@@ -87,25 +106,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             className="flex items-center justify-center gap-2 w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#0e1a30] hover:bg-[#142544] active:scale-[0.97] border border-slate-700 hover:border-amber-400/50 text-slate-100 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
           >
             <RotateCcw className="w-4 h-4 text-amber-400" />
-            <span>
-              {isBoss
-                ? 'RESTART BOSS FIGHT'
-                : isCoop
-                  ? 'RESTART MISSION TOGETHER'
-                  : 'RESTART SECTOR'}
-            </span>
+            <span>{restartLabel}</span>
           </button>
 
-          {!isMultiplayer && (
-            <button
-              type="button"
-              onClick={onOpenLevels}
-              className="flex items-center justify-center gap-2 w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#0e1a30] hover:bg-[#142544] active:scale-[0.97] border border-slate-700 hover:border-cyan-400/50 text-slate-100 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
-            >
-              <Layers className="w-4 h-4 text-cyan-400" />
-              <span>SELECT SECTOR</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenLevels}
+            className="flex items-center justify-center gap-2 w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#0e1a30] hover:bg-[#142544] active:scale-[0.97] border border-slate-700 hover:border-cyan-400/50 text-slate-100 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
+          >
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <span>{selectLabel}</span>
+          </button>
 
           <button
             type="button"
@@ -116,25 +127,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <span>SETTINGS</span>
           </button>
 
-          {isMultiplayer && onLeaveRoom ? (
-            <button
-              type="button"
-              onClick={onLeaveRoom}
-              className="flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-rose-500/12 hover:bg-rose-500/22 active:scale-[0.97] border border-rose-400/50 text-rose-200 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
-            >
-              <Home className="w-4 h-4" />
-              <span>LEAVE ROOM {roomCode ? `(${roomCode})` : ''}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onMainMenu}
-              className="flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-transparent hover:bg-slate-900 active:scale-[0.97] border border-slate-800 text-slate-300 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
-            >
-              <Home className="w-4 h-4" />
-              <span>MAIN MENU</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onMainMenu}
+            className="flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-transparent hover:bg-slate-900 active:scale-[0.97] border border-slate-800 text-slate-300 font-display font-semibold text-sm transition-all cursor-pointer touch-manipulation"
+          >
+            <Home className="w-4 h-4" />
+            <span>MAIN MENU</span>
+          </button>
         </div>
       </motion.div>
     </div>

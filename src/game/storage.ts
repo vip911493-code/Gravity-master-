@@ -7,14 +7,16 @@ import {
   reconcileUnlockedPowers,
 } from './economy';
 import { LEVELS } from './levels';
+import { OFFLINE_MISSIONS } from './offlineMissions';
+import { STORY_CHAPTERS } from './storyMode';
 import {
   AvatarPresetId,
   BossStat,
-  CoopMissionStat,
   GameSettings,
   GraphicsQuality,
   GravityDir,
   LevelStat,
+  OfflineMissionStat,
   PowerId,
   ProfileAvatarMode,
   ProfilePreferences,
@@ -22,9 +24,12 @@ import {
   RecentCompletedLevel,
   SaveData,
   ShadowQuality,
+  StoryChapterStat,
 } from './types';
 
-const STORAGE_KEY = 'gravity_master_save_v1';
+export const STORAGE_KEY = 'gravity_master_save_v1';
+export const CALLSIGN_MAX_LEN = 18;
+export const DEFAULT_PLAYER_NAME = 'Pilot';
 
 export const VALID_AVATAR_PRESET_IDS: AvatarPresetId[] = [
   'vanguard-crest',
@@ -36,7 +41,7 @@ export const VALID_AVATAR_PRESET_IDS: AvatarPresetId[] = [
 ];
 
 export const DEFAULT_PROFILE_PREFS: ProfilePreferences = {
-  avatarMode: 'google',
+  avatarMode: 'suit',
   avatarPresetId: 'vanguard-crest',
   nicknameCustomized: false,
 };
@@ -67,12 +72,16 @@ export const DEFAULT_SETTINGS: GameSettings = {
 };
 
 export const DEFAULT_SAVE: SaveData = {
+  playerName: DEFAULT_PLAYER_NAME,
   coins: 120,
   crystals: 2,
   highestUnlocked: 1,
+  highestStoryUnlocked: 1,
+  highestMissionUnlocked: 3,
   levelStats: {},
   bossStats: {},
-  coopStats: {},
+  storyStats: {},
+  missionStats: {},
   defeatedBossIds: [],
   unlockedPowers: [...DEFAULT_UNLOCKED_POWERS],
   settings: { ...DEFAULT_SETTINGS },
@@ -117,9 +126,36 @@ function uniqueStringArray(val: unknown, defaults: string[] = []): string[] {
   return Array.from(new Set([...defaults, ...arr]));
 }
 
+export function sanitizeCallsignInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, CALLSIGN_MAX_LEN);
+  return cleaned;
+}
+
+export function getSavedPlayerName(save: SaveData): string {
+  const clean = sanitizeCallsignInput(save.playerName);
+  return clean || DEFAULT_PLAYER_NAME;
+}
+
+export function setSavedPlayerName(save: SaveData, rawName: string): SaveData {
+  const clean = sanitizeCallsignInput(rawName) || DEFAULT_PLAYER_NAME;
+  return {
+    ...save,
+    playerName: clean,
+    profilePrefs: {
+      ...(save.profilePrefs ?? DEFAULT_PROFILE_PREFS),
+      nicknameCustomized: clean !== DEFAULT_PLAYER_NAME,
+    },
+  };
+}
+
 export function sanitizeAvatarMode(val: unknown): ProfileAvatarMode {
-  if (val === 'google' || val === 'suit' || val === 'preset') return val;
-  return 'google';
+  if (val === 'suit' || val === 'preset') return val;
+  return 'suit';
 }
 
 export function sanitizeAvatarPresetId(val: unknown): AvatarPresetId {
@@ -169,7 +205,8 @@ export function sanitizeRecentCompletedLevels(
       stars,
       clearTime,
       ...(typeof obj.isBoss === 'boolean' ? { isBoss: obj.isBoss } : {}),
-      ...(typeof obj.isCoop === 'boolean' ? { isCoop: obj.isCoop } : {}),
+      ...(typeof obj.isStory === 'boolean' ? { isStory: obj.isStory } : {}),
+      ...(typeof obj.isMission === 'boolean' ? { isMission: obj.isMission } : {}),
       completedAtMs,
     });
   }
@@ -208,6 +245,36 @@ export function computeHighestUnlocked(
   return Math.min(LEVELS.length, Math.max(1, highest));
 }
 
+export function computeHighestStoryUnlocked(
+  storyStats: Record<string, StoryChapterStat>,
+  storedHighest?: number,
+): number {
+  let highest =
+    typeof storedHighest === 'number' && storedHighest >= 1 ? Math.floor(storedHighest) : 1;
+  for (let i = 0; i < STORY_CHAPTERS.length; i++) {
+    const ch = STORY_CHAPTERS[i];
+    if (storyStats[ch.id]?.completed) {
+      highest = Math.max(highest, Math.min(STORY_CHAPTERS.length, ch.number + 1));
+    }
+  }
+  return Math.min(STORY_CHAPTERS.length, Math.max(1, highest));
+}
+
+export function computeHighestMissionUnlocked(
+  missionStats: Record<string, OfflineMissionStat>,
+  storedHighest?: number,
+): number {
+  let highest =
+    typeof storedHighest === 'number' && storedHighest >= 3 ? Math.floor(storedHighest) : 3;
+  for (let i = 0; i < OFFLINE_MISSIONS.length; i++) {
+    const m = OFFLINE_MISSIONS[i];
+    if (missionStats[m.id]?.completed) {
+      highest = Math.max(highest, Math.min(OFFLINE_MISSIONS.length, m.number + 1));
+    }
+  }
+  return Math.min(OFFLINE_MISSIONS.length, Math.max(3, highest));
+}
+
 export function hydrateSaveObject(parsed: Partial<SaveData> | null | undefined): SaveData {
   if (!parsed || typeof parsed !== 'object') {
     return structuredClone(DEFAULT_SAVE);
@@ -216,6 +283,11 @@ export function hydrateSaveObject(parsed: Partial<SaveData> | null | undefined):
     parsed.levelStats && typeof parsed.levelStats === 'object' ? parsed.levelStats : {};
   const bossStats: Record<string, BossStat> =
     parsed.bossStats && typeof parsed.bossStats === 'object' ? parsed.bossStats : {};
+  const storyStats: Record<string, StoryChapterStat> =
+    parsed.storyStats && typeof parsed.storyStats === 'object' ? parsed.storyStats : {};
+  const missionStats: Record<string, OfflineMissionStat> =
+    parsed.missionStats && typeof parsed.missionStats === 'object' ? parsed.missionStats : {};
+
   const defeatedBossIds = uniqueStringArray(parsed.defeatedBossIds);
   for (const [bId, st] of Object.entries(bossStats)) {
     if (st?.defeated && !defeatedBossIds.includes(bId)) {
@@ -302,6 +374,14 @@ export function hydrateSaveObject(parsed: Partial<SaveData> | null | undefined):
       Object.values(bossStats).reduce(
         (sum, st) => sum + (typeof st?.bestTime === 'number' && st.bestTime > 0 ? st.bestTime : 0),
         0,
+      ) +
+      Object.values(storyStats).reduce(
+        (sum, st) => sum + (typeof st?.bestTime === 'number' && st.bestTime > 0 ? st.bestTime : 0),
+        0,
+      ) +
+      Object.values(missionStats).reduce(
+        (sum, st) => sum + (typeof st?.bestTime === 'number' && st.bestTime > 0 ? st.bestTime : 0),
+        0,
       ),
   );
   const storedPlayTimeSec =
@@ -333,17 +413,25 @@ export function hydrateSaveObject(parsed: Partial<SaveData> | null | undefined):
     nicknameCustomized: Boolean(parsed.profilePrefs?.nicknameCustomized),
   };
 
+  const playerName = sanitizeCallsignInput(parsed.playerName) || DEFAULT_PLAYER_NAME;
+
   const hydrated: SaveData = {
+    playerName,
     coins: loadedCoins,
     crystals:
       typeof parsed.crystals === 'number' && parsed.crystals >= 0
         ? Math.floor(parsed.crystals)
         : DEFAULT_SAVE.crystals,
     highestUnlocked: computeHighestUnlocked(levelStats, parsed.highestUnlocked),
+    highestStoryUnlocked: computeHighestStoryUnlocked(storyStats, parsed.highestStoryUnlocked),
+    highestMissionUnlocked: computeHighestMissionUnlocked(
+      missionStats,
+      parsed.highestMissionUnlocked,
+    ),
     levelStats,
     bossStats,
-    coopStats:
-      parsed.coopStats && typeof parsed.coopStats === 'object' ? parsed.coopStats : {},
+    storyStats,
+    missionStats,
     defeatedBossIds,
     unlockedPowers,
     settings: mergedSettings,
@@ -389,206 +477,13 @@ export function writeSaveData(data: SaveData): void {
   }
 }
 
-export function mergeSaveData(
-  local: SaveData,
-  cloudRaw: Partial<SaveData> | null | undefined,
-): SaveData {
-  if (!cloudRaw || typeof cloudRaw !== 'object') {
-    return local;
+export function flushSaveData(data: SaveData): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
   }
-  const cloud = hydrateSaveObject({
-    ...cloudRaw,
-    settings: cloudRaw.settings ?? local.settings,
-  });
-
-  const mergedLevelStats: Record<string, LevelStat> = { ...local.levelStats };
-  for (const [lvlId, cStat] of Object.entries(cloud.levelStats)) {
-    const lStat = mergedLevelStats[lvlId];
-    if (!lStat) {
-      mergedLevelStats[lvlId] = cStat;
-    } else {
-      const lTime = lStat.bestTime > 0 ? lStat.bestTime : Number.POSITIVE_INFINITY;
-      const cTime = cStat.bestTime > 0 ? cStat.bestTime : Number.POSITIVE_INFINITY;
-      const minTime = Math.min(lTime, cTime);
-      mergedLevelStats[lvlId] = {
-        completed: Boolean(lStat.completed || cStat.completed),
-        bestScore: Math.max(lStat.bestScore ?? 0, cStat.bestScore ?? 0),
-        bestCrystals: Math.max(lStat.bestCrystals ?? 0, cStat.bestCrystals ?? 0),
-        bestTime: Number.isFinite(minTime) ? minTime : 0,
-        stars: Math.max(lStat.stars ?? 0, cStat.stars ?? 0),
-      };
-    }
-  }
-
-  const mergedBossStats: Record<string, BossStat> = { ...local.bossStats };
-  for (const [bId, cBoss] of Object.entries(cloud.bossStats)) {
-    const lBoss = mergedBossStats[bId];
-    if (!lBoss) {
-      mergedBossStats[bId] = cBoss;
-    } else {
-      const lTime = lBoss.bestTime > 0 ? lBoss.bestTime : Number.POSITIVE_INFINITY;
-      const cTime = cBoss.bestTime > 0 ? cBoss.bestTime : Number.POSITIVE_INFINITY;
-      const minTime = Math.min(lTime, cTime);
-      mergedBossStats[bId] = {
-        defeated: Boolean(lBoss.defeated || cBoss.defeated),
-        bestScore: Math.max(lBoss.bestScore ?? 0, cBoss.bestScore ?? 0),
-        bestTime: Number.isFinite(minTime) ? minTime : 0,
-        victories: Math.max(lBoss.victories ?? 0, cBoss.victories ?? 0),
-      };
-    }
-  }
-
-  const mergedCoopStats: Record<string, CoopMissionStat> = { ...(local.coopStats ?? {}) };
-  for (const [cId, cCoop] of Object.entries(cloud.coopStats ?? {})) {
-    const lCoop = mergedCoopStats[cId];
-    if (!lCoop) {
-      mergedCoopStats[cId] = cCoop;
-    } else {
-      const lTime = lCoop.bestTime > 0 ? lCoop.bestTime : Number.POSITIVE_INFINITY;
-      const cTime = cCoop.bestTime > 0 ? cCoop.bestTime : Number.POSITIVE_INFINITY;
-      const minTime = Math.min(lTime, cTime);
-      mergedCoopStats[cId] = {
-        completed: Boolean(lCoop.completed || cCoop.completed),
-        bestScore: Math.max(lCoop.bestScore ?? 0, cCoop.bestScore ?? 0),
-        bestTime: Number.isFinite(minTime) ? minTime : 0,
-        stars: Math.max(lCoop.stars ?? 0, cCoop.stars ?? 0),
-        completions: Math.max(lCoop.completions ?? 0, cCoop.completions ?? 0),
-        revivesTotal: Math.max(lCoop.revivesTotal ?? 0, cCoop.revivesTotal ?? 0),
-      };
-    }
-  }
-
-  const mergedStarRewards: Record<string, number> = { ...local.claimedStarRewards };
-  for (const [id, s] of Object.entries(cloud.claimedStarRewards)) {
-    mergedStarRewards[id] = Math.max(mergedStarRewards[id] ?? 0, s ?? 0);
-  }
-
-  const defeatedBossIds = uniqueStringArray([
-    ...local.defeatedBossIds,
-    ...cloud.defeatedBossIds,
-  ]);
-  for (const [bId, st] of Object.entries(mergedBossStats)) {
-    if (st?.defeated && !defeatedBossIds.includes(bId)) {
-      defeatedBossIds.push(bId);
-    }
-  }
-
-  const mergedRecent = sanitizeRecentCompletedLevels(
-    [...(local.recentCompletedLevels ?? []), ...(cloud.recentCompletedLevels ?? [])],
-    8,
-  );
-
-  // Deduplicate entries representing same levelId & close timestamp
-  const dedupedRecent: RecentCompletedLevel[] = [];
-  for (const entry of mergedRecent) {
-    if (
-      !dedupedRecent.some(
-        (existing) =>
-          existing.levelId === entry.levelId &&
-          Math.abs(existing.completedAtMs - entry.completedAtMs) < 1500,
-      )
-    ) {
-      dedupedRecent.push(entry);
-    }
-  }
-
-  const localHasProgress =
-    Object.keys(local.levelStats).length > 0 ||
-    local.defeatedBossIds.length > 0 ||
-    local.ownedItemIds.length > DEFAULT_OWNED_ITEM_IDS.length;
-  const cloudHasProgress =
-    Object.keys(cloud.levelStats).length > 0 ||
-    cloud.defeatedBossIds.length > 0 ||
-    cloud.ownedItemIds.length > DEFAULT_OWNED_ITEM_IDS.length;
-
-  const dailyRewards =
-    cloud.dailyRewards.totalClaims >= local.dailyRewards.totalClaims
-      ? cloud.dailyRewards
-      : local.dailyRewards;
-
-  const merged: SaveData = {
-    coins: Math.max(local.coins, cloud.coins),
-    crystals: Math.max(local.crystals, cloud.crystals),
-    highestUnlocked: computeHighestUnlocked(
-      mergedLevelStats,
-      Math.max(local.highestUnlocked, cloud.highestUnlocked),
-    ),
-    levelStats: mergedLevelStats,
-    bossStats: mergedBossStats,
-    coopStats: mergedCoopStats,
-    defeatedBossIds,
-    unlockedPowers: Array.from(
-      new Set<PowerId>([...local.unlockedPowers, ...cloud.unlockedPowers]),
-    ),
-    settings: local.settings,
-    ownedItemIds: uniqueStringArray([...local.ownedItemIds, ...cloud.ownedItemIds]),
-    equipped:
-      !localHasProgress && cloudHasProgress
-        ? cloud.equipped
-        : local.equipped,
-    dailyRewards,
-    claimedAchievements: uniqueStringArray([
-      ...local.claimedAchievements,
-      ...cloud.claimedAchievements,
-    ]),
-    claimedClearBonuses: uniqueStringArray([
-      ...local.claimedClearBonuses,
-      ...cloud.claimedClearBonuses,
-    ]),
-    claimedStarRewards: mergedStarRewards,
-    claimedCoinIds: uniqueStringArray([...local.claimedCoinIds, ...cloud.claimedCoinIds]),
-    claimedCrystalIds: uniqueStringArray([
-      ...local.claimedCrystalIds,
-      ...cloud.claimedCrystalIds,
-    ]),
-    stats: {
-      totalCoinsCollected: Math.max(
-        local.stats.totalCoinsCollected,
-        cloud.stats.totalCoinsCollected,
-      ),
-      totalCoinsEarned: Math.max(
-        local.stats.totalCoinsEarned,
-        cloud.stats.totalCoinsEarned,
-      ),
-      totalCrystalsCollected: Math.max(
-        local.stats.totalCrystalsCollected,
-        cloud.stats.totalCrystalsCollected,
-      ),
-      totalGravityShifts: Math.max(
-        local.stats.totalGravityShifts,
-        cloud.stats.totalGravityShifts,
-      ),
-      zeroDeathClears: Math.max(
-        local.stats.zeroDeathClears,
-        cloud.stats.zeroDeathClears,
-      ),
-      usedGravityDirs: Array.from(
-        new Set<GravityDir>([
-          ...local.stats.usedGravityDirs,
-          ...cloud.stats.usedGravityDirs,
-        ]),
-      ),
-      totalPlayTimeSec: Math.max(
-        local.stats.totalPlayTimeSec ?? 0,
-        cloud.stats.totalPlayTimeSec ?? 0,
-      ),
-    },
-    recentCompletedLevels: dedupedRecent.slice(0, 8),
-    profilePrefs: cloud.profilePrefs && !local.profilePrefs?.nicknameCustomized
-      ? {
-          ...DEFAULT_PROFILE_PREFS,
-          ...cloud.profilePrefs,
-        }
-      : {
-          ...DEFAULT_PROFILE_PREFS,
-          ...(local.profilePrefs ?? cloud.profilePrefs ?? {}),
-        },
-  };
-
-  const reconciled = reconcileUnlockedPowers(merged);
-  merged.unlockedPowers = reconciled.unlockedPowers;
-  merged.ownedItemIds = reconciled.ownedItemIds;
-  return merged;
 }
 
 export function getLevelStat(save: SaveData, levelId: string): LevelStat {
@@ -626,6 +521,22 @@ export function getCompletedCount(save: SaveData): number {
   return count;
 }
 
+export function getStoryClearedTotal(save: SaveData): number {
+  let count = 0;
+  for (const ch of STORY_CHAPTERS) {
+    if (save.storyStats?.[ch.id]?.completed) count++;
+  }
+  return count;
+}
+
+export function getMissionsCompletedTotal(save: SaveData): number {
+  let count = 0;
+  for (const m of OFFLINE_MISSIONS) {
+    if (save.missionStats?.[m.id]?.completed) count++;
+  }
+  return count;
+}
+
 export function getDefeatedBossesCount(save: SaveData): number {
   const set = new Set<string>(save.defeatedBossIds);
   for (const [id, st] of Object.entries(save.bossStats ?? {})) {
@@ -644,6 +555,8 @@ export function buildPublicStatsSnapshot(save: SaveData): PublicPlayerStats {
   return {
     levelsCompleted: Math.max(0, Math.min(100, getCompletedCount(save))),
     highestUnlocked: Math.max(1, Math.min(100, save.highestUnlocked)),
+    storyChaptersCleared: Math.max(0, Math.min(STORY_CHAPTERS.length, getStoryClearedTotal(save))),
+    missionsCompleted: Math.max(0, Math.min(OFFLINE_MISSIONS.length, getMissionsCompletedTotal(save))),
     totalStars: Math.max(0, Math.min(300, getTotalStars(save))),
     coins: Math.max(0, Math.min(100_000_000, Math.floor(save.coins))),
     crystals: Math.max(0, Math.min(10_000_000, Math.floor(save.crystals))),
@@ -667,4 +580,3 @@ export function formatPlayTime(totalSeconds: number): string {
   }
   return `${remSec}s`;
 }
-
