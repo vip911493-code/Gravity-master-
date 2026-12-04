@@ -1,0 +1,2 @@
+      - name: Print SHA-1
+        run: keytool -list -v -keystore android/app/release-key.jks -alias "${{ secrets.KEY_ALIAS }}" -storepass "${{ secrets.STORE_PASSWORD }}" | grep -E "SHA1|SHA-1"
