@@ -1,0 +1,105 @@
+{
+  "project_info": {
+    "project_number": "1077929550868",
+    "project_id": "gravity-master-b673d",
+    "storage_bucket": "gravity-master-b673d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1077929550868:android:d942764f30035913c6b301",
+        "android_client_info": {
+          "package_name": "com.farhad.gravitymaster"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALzIjXc1VCE-yBIP8YR_VHdcZrIoI0Iec"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1077929550868:android:765f56183f2b148cc6b301",
+        "android_client_info": {
+          "package_name": "com.gravyx.game"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1077929550868-ht61a68h9s3ikehb8lnmag31ohj248oe.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.gravyx.game",
+            "certificate_hash": "2d1490c2d971cb1d1d4fe377558feeb63baa3eb7"
+          }
+        },
+        {
+          "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALzIjXc1VCE-yBIP8YR_VHdcZrIoI0Iec"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1077929550868:android:f23400994cfd9b8ec6b301",
+        "android_client_info": {
+          "package_name": "com.yourname.gravitymaster"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALzIjXc1VCE-yBIP8YR_VHdcZrIoI0Iec"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1077929550868-6bveuo5ut7esgav4n11fpt8rnv4pejle.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
