@@ -25,12 +25,10 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build web app
-        run: |
-          npx vite build --base=./
+        run: npx vite build --base=./
 
       - name: Sync Android
-        run: |
-          npx cap sync android
+        run: npx cap sync android
 
       - name: Decode signing key
         env:
@@ -41,43 +39,15 @@ jobs:
           test -s android/app/release-key.jks
           ls -l android/app/release-key.jks
 
-      - name: Configure release signing
+      - name: Print SHA-1
         env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: mykey
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          keytool -list -v -keystore android/app/release-key.jks -alias mykey -storepass "$STORE_PASSWORD" | grep -E "SHA1|SHA-1"
 
-          p = Path("android/app/build.gradle")
-          s = p.read_text()
-
-          if "signingConfigs {" not in s:
-              s = s.replace(
-                  "buildTypes {",
-                  """signingConfigs {
-              release {
-                  storeFile file("release-key.jks")
-                  storePassword System.getenv("STORE_PASSWORD")
-                  keyAlias System.getenv("KEY_ALIAS")
-                  keyPassword System.getenv("KEY_PASSWORD")
-              }
-          }
-
-          buildTypes {""",
-                  1
-              )
-
-          if "signingConfig signingConfigs.release" not in s:
-              s = s.replace(
-                  "release {",
-                  "release {\n            signingConfig signingConfigs.release",
-                  1
-              )
-
-          p.write_text(s)
-          PY
+      - name: Check google-services.json
+        run: |
+          python3 -c "import json; d=json.load(open('android/app/google-services.json')); print('package:', d['client'][0]['client_info']['android_client_info']['package_name'])"
 
       - name: Build Signed Release APK
         env:
@@ -97,5 +67,5 @@ jobs:
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: GRAVYX-Signed-Release-APK
+          name: app-release
           path: android/app/build/outputs/apk/release/app-release.apk
