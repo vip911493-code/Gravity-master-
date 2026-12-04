@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">GRAVITY MASTER</string>
     <string name="title_activity_main">GRAVITY MASTER</string>
-    <string name="package_name">com.gravitymaster.game</string>
-    <string name="custom_url_scheme">com.gravitymaster.game</string>
+    <string name="package_name">com.gravyx.game</string>
+    <string name="custom_url_scheme">com.gravyx.game</string>
 </resources>
